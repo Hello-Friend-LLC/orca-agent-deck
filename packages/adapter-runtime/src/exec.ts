@@ -108,6 +108,12 @@ export function makeRuntimeExec(opts: RuntimeExecOptions): Exec {
         }),
       );
     }
+    if (a === 'agent' && b === 'reveal-chat') {
+      const sessionId = flag(w, '--session');
+      if (!sessionId) return envelope({ revealed: false });
+      const result = await c.call<{ ok: boolean }>('agentSession.reveal', { sessionId });
+      return envelope({ revealed: result.ok === true });
+    }
     if (a === 'terminal' && b === 'show') {
       const { handle } = await c.call<{ handle: string }>('terminal.resolveActive');
       return envelope(await c.call('terminal.show', { terminal: handle }));
@@ -204,7 +210,10 @@ export function makeRuntimeExec(opts: RuntimeExecOptions): Exec {
     }
     if (opts.served) opts.served.socket = false;
     // The CLI has no `terminal reveal`; the adapter then focuses through `terminal switch`.
-    if (args[0] === 'terminal' && args[1] === 'reveal')
+    if (
+      (args[0] === 'terminal' && args[1] === 'reveal') ||
+      (args[0] === 'agent' && args[1] === 'reveal-chat')
+    )
       throw new Error('reveal needs the runtime socket');
     return opts.fallback(args);
   };

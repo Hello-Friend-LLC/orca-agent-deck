@@ -23,6 +23,44 @@ it('builds a snapshot from terminal list + worktree ps', async () => {
   expect(claude?.state).toBe('done');
 });
 
+it('discovers native chats from worktree status without terminal entries and reveals local chats', async () => {
+  const tabId = 'structured-agent-session-session-id';
+  const paneKey = `${tabId}:leaf-id`;
+  const calls: string[][] = [];
+  const exec: Exec = async (args) => {
+    calls.push(args);
+    if (args[0] === 'worktree')
+      return JSON.stringify({
+        ok: true,
+        result: {
+          worktrees: [
+            {
+              worktreeId: 'workspace',
+              agents: [
+                {
+                  paneKey,
+                  agentType: 'codex',
+                  state: 'working',
+                  stateStartedAt: 123,
+                  conversationName: 'Native chat',
+                },
+              ],
+            },
+          ],
+        },
+      });
+    if (args[0] === 'agent') return JSON.stringify({ ok: true, result: { revealed: true } });
+    return fixtureExec(args);
+  };
+  const adapter = new CliAdapter(exec);
+  const snapshot = await adapter.snapshot();
+  const chat = snapshot.panes.find((p) => p.paneKey === paneKey);
+  expect(chat).toMatchObject({ title: 'Native chat', agentType: 'codex', connected: true });
+  expect(snapshot.statuses).toContainEqual(expect.objectContaining({ paneKey, state: 'working' }));
+  expect(await adapter.focus(chat!)).toEqual({ ok: true });
+  expect(calls.at(-1)).toEqual(['agent', 'reveal-chat', '--session', 'session-id', '--json']);
+});
+
 it('focus returns ok', async () => {
   expect(
     await new CliAdapter(fixtureExec).focus({ paneKey: 'a:b', hostId: 'local', handle: 'h' }),

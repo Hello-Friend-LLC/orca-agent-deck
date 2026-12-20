@@ -35,6 +35,7 @@ import {
   activePaneKey,
   statusResponse,
   revealResponse,
+  chatRevealResponse,
   switchResponse,
   terminalShowResponse,
   terminalListResponse,
@@ -79,6 +80,7 @@ export function makeExec(bin?: string, timeoutMs = 5000): Exec {
   };
 }
 
+const CHAT_TAB_PREFIX = 'structured-agent-session-';
 const RAW_STATES = new Set<AgentRawState>(['working', 'waiting', 'blocked', 'done', 'idle']);
 
 /** Oldest Orca app version the adapter is known to work with. */
@@ -293,6 +295,29 @@ export class CliAdapter implements OrcaAdapter {
       for (const a of wt.agents) {
         const state = (a.mainAgent?.state ?? a.state) as AgentRawState;
         if (!RAW_STATES.has(state)) continue;
+        if (a.agentType && a.paneKey.startsWith(CHAT_TAB_PREFIX)) {
+          // Orca lists native chats in worktree.ps but excludes them from terminal.list.
+          const colon = a.paneKey.indexOf(':');
+          const tabId = a.paneKey.slice(0, colon);
+          const leafId = a.paneKey.slice(colon + 1);
+          if (colon > CHAT_TAB_PREFIX.length && leafId) {
+            panes.push({
+              paneKey: a.paneKey,
+              hostId: environment ? envHostId(environment) : wt.hostId,
+              handle: tabId.slice(CHAT_TAB_PREFIX.length),
+              tabId,
+              leafId,
+              worktreeId: wt.worktreeId,
+              title: a.conversationName || a.displayName || a.taskTitle || a.agentType,
+              connected: true,
+              agentType: a.agentType,
+              environment,
+              repo: wt.repo,
+              branch: wt.branch?.replace('refs/heads/', ''),
+              sidebarRank: rankOf({ worktreeId: wt.worktreeId, tabId, leafId }),
+            });
+          }
+        }
         statuses.push({
           paneKey: a.paneKey,
           state,
@@ -457,6 +482,20 @@ export class CliAdapter implements OrcaAdapter {
 
   async focus(pane: Parameters<OrcaAdapter['focus']>[0]): Promise<FocusResult> {
     const { tabId, leafId } = pane;
+    const isChat = tabId?.startsWith(CHAT_TAB_PREFIX);
+    if (isChat && !pane.environment) {
+      try {
+        const r = await this.call(chatRevealResponse, [
+          'agent',
+          'reveal-chat',
+          '--session',
+          pane.handle,
+        ]);
+        return r.result.revealed ? { ok: true } : { ok: false, error: 'chat reveal refused' };
+      } catch {
+        return { ok: false, error: 'chat reveal unavailable' };
+      }
+    }
     if ((pane.environment || this.revealLocal) && pane.worktreeId && tabId && leafId) {
       // A paired server has no window: the CLI asks it about the pane (a new remote connection
       // per call, 1.3-3.4 s) and then has this Orca reveal it. We know the pane already, so we
@@ -479,6 +518,7 @@ export class CliAdapter implements OrcaAdapter {
         // No runtime socket (CLI-only mode) or an older Orca: take the CLI path below.
       }
     }
+    if (isChat) return { ok: false, error: 'chat reveal unavailable' };
     try {
       const envArgs = pane.environment ? ['--environment', pane.environment] : [];
       const r = await this.call(switchResponse, [

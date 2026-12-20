@@ -108,6 +108,9 @@ export class DeckController {
    */
   refreshDeadlineMs = REFRESH_DEADLINE_MS;
 
+  private readonly autoSlots = new Set<string>();
+  private readonly autoBindings = new Map<string, PaneBinding>();
+
   private readonly adapter: OrcaAdapter;
   private readonly store: MappingStore;
   private readonly raise: Raise | undefined;
@@ -303,6 +306,8 @@ export class DeckController {
     // Something needs you or finished meanwhile: the next walk of the recent panes starts fresh.
     if (this.recentWalk && this.attentionPanes().tier !== 3) this.recentWalk = null;
 
+    if (slots.length && this.orcaRunning && this.readFailure === null) this.fillAutoSlots(slots);
+
     const out = new Map<string, SlotView>();
     for (const s of slots) out.set(s, this.view(s));
     const took = Date.now() - started;
@@ -314,8 +319,60 @@ export class DeckController {
     return out;
   }
 
+  setAutoSlot(slot: string, enabled: boolean): void {
+    if (enabled) this.autoSlots.add(slot);
+    else {
+      this.autoSlots.delete(slot);
+      this.autoBindings.delete(slot);
+    }
+  }
+
+  private slotBinding(slot: string): PaneBinding | undefined {
+    return this.store.get(slot)?.pane ?? this.autoBindings.get(slot);
+  }
+
+  /** Keep each visible agent on its key until it goes away. Explicit pins always take precedence. */
+  private fillAutoSlots(slots: string[]): void {
+    const previousCount = this.autoBindings.size;
+    const id = (b: PaneBinding) => `${b.executionHostId ?? LOCAL_HOST}\0${b.paneKey}`;
+    const pinned = new Set(this.store.bindings().map(id));
+    const available = new Map<string, PaneBinding>();
+    // Fill vacancies with agents needing attention first, then the remaining live agents.
+    const panes = [...this.urgentPanes().map(({ pane }) => pane), ...this.snapshot.panes];
+    for (const pane of panes) {
+      if ((!pane.agentType && !endedBadly(pane)) || pane.orphaned || !pane.connected) continue;
+      const binding = bindingOf(pane);
+      if (!pinned.has(id(binding))) available.set(id(binding), binding);
+    }
+
+    const autoSlots = slots.filter(
+      (slot) => this.autoSlots.has(slot) && !this.store.get(slot)?.pane,
+    );
+    const wanted = new Set(autoSlots);
+    for (const [slot, binding] of this.autoBindings) {
+      const current = available.get(id(binding));
+      const hostOmitted = this.snapshot.omittedHostIds.includes(
+        binding.executionHostId ?? LOCAL_HOST,
+      );
+      if (wanted.has(slot) && (current || (hostOmitted && !pinned.has(id(binding))))) {
+        this.autoBindings.set(slot, current ?? binding);
+        available.delete(id(binding));
+      } else {
+        this.autoBindings.delete(slot);
+      }
+    }
+    const candidates = available.values();
+    for (const slot of autoSlots) {
+      if (this.autoBindings.has(slot)) continue;
+      const { value } = candidates.next();
+      if (value) this.autoBindings.set(slot, value);
+    }
+    if (this.autoBindings.size !== previousCount)
+      this.diag?.(`auto tiles: ${this.autoBindings.size} / ${autoSlots.length} populated`);
+  }
+
   async press(slot: string): Promise<PressResult> {
-    const b = this.store.get(slot)?.pane;
+    const b = this.slotBinding(slot);
     if (!b) return 'unmapped';
     const pane = this.registry.get(b.paneKey, b.executionHostId);
     if (!pane) {
@@ -536,7 +593,7 @@ export class DeckController {
 
   /** Execution host of the pane on a slot ('local', 'ssh:..', 'env:..'), for the press log. */
   slotHost(slot: string): string | null {
-    const b = this.store.get(slot)?.pane;
+    const b = this.slotBinding(slot);
     return b ? (b.executionHostId ?? LOCAL_HOST) : null;
   }
 
@@ -585,6 +642,7 @@ export class DeckController {
     const urgent = this.urgentPanes();
     const next = this.attentionPanes();
     const onKeys = this.store.mappedPaneKeys();
+    for (const binding of this.autoBindings.values()) onKeys.add(binding.paneKey);
     const down = this.reconciler.downHostsInUse(this.snapshot);
     return {
       mode: !this.orcaRunning ? 'down' : this.health.live ? 'live' : 'degraded',
@@ -718,7 +776,7 @@ export class DeckController {
   }
 
   private view(slot: string): SlotView {
-    const b = this.store.get(slot)?.pane;
+    const b = this.slotBinding(slot);
     // Orca down: every slot looks empty (the Status key says why); mappings stay for the recovery.
     if (!b || !this.orcaRunning)
       return { state: 'unmapped', stale: false, label: '', line2: lineTwo('unmapped') };

@@ -70,6 +70,8 @@ export const terminalListResponse = envelope(
   }),
 );
 
+export const chatRevealResponse = envelope(z.object({ revealed: z.boolean() }));
+
 export const terminalShowResponse = envelope(
   z.object({ terminal: z.object({ tabId: z.string(), leafId: z.string() }) }),
 );
@@ -80,6 +82,9 @@ export const agentEntry = z.object({
   agentType: z.string().nullish(),
   toolName: z.string().nullish(),
   interrupted: nullishDefault(z.boolean(), false),
+  conversationName: z.string().nullish(),
+  displayName: z.string().nullish(),
+  taskTitle: z.string().nullish(),
   // Content fields: used only to decide `awaiting`, never stored or logged.
   lastAssistantMessage: z.string().nullish(),
   lastAssistantMessageIsToolOutput: z.boolean().nullish(),

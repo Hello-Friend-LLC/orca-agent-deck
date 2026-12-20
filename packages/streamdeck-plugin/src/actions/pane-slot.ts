@@ -121,8 +121,10 @@ export class PaneSlot extends SingletonAction {
       this.indexes.set(ev.action.id, n);
     }
     // Reinstalling gives keys new contexts: carry the mapping over by device and position.
+    const c = await this.controller();
+    if (!this.canvas.keys.has(ev.action.id)) return;
+    c.setAutoSlot(ev.action.id, ev.payload.settings.autoAssign === true);
     if (coords) {
-      const c = await this.controller();
       const live = new Set(this.canvas.keys.keys());
       c.locateSlot(
         ev.action.id,
@@ -139,6 +141,7 @@ export class PaneSlot extends SingletonAction {
     this.canvas.remove(ev.action.id);
     this.views.delete(ev.action.id);
     this.indexes.delete(ev.action.id);
+    this.ctl?.setAutoSlot(ev.action.id, false);
   }
 
   override onKeyDown(ev: KeyDownEvent): void {
@@ -340,7 +343,10 @@ export class PaneSlot extends SingletonAction {
       try {
         do {
           this.again = false;
-          const views = await (await this.controller()).refresh([...this.canvas.keys.keys()]);
+          const slots = [...this.canvas.keys.keys()].sort(
+            (a, b) => (this.indexes.get(a) ?? 0) - (this.indexes.get(b) ?? 0),
+          );
+          const views = await (await this.controller()).refresh(slots);
           for (const [id, v] of views) this.views.set(id, v);
           await this.repaint();
           if (this.piOpen && this.ctl) await this.replyState(this.ctl, this.piOpen, false);

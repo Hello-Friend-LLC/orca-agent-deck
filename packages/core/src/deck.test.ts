@@ -68,6 +68,38 @@ it('a key shows the pane pinned to it and its state; free agent panes fill no ke
   expect(d.slotConfig('s2')).toEqual({ paneKey: 'a:1' });
 });
 
+it('fills automatic keys, keeps their positions and uses the normal focus action', async () => {
+  const a = pane('a:1');
+  const b = pane('b:1', { hostId: 'ssh:remote' });
+  const shell = pane('shell:1', { agentType: null });
+  const snap: Snapshot = { panes: [a, shell], statuses: [], omittedHostIds: [] };
+  const { a: adapter, focused } = fake(snap);
+  const store = new MappingStore();
+  const deck = new DeckController(adapter, store);
+  const slots = ['auto-1', 'auto-2', 'manual'];
+  deck.setAutoSlot('auto-1', true);
+  deck.setAutoSlot('auto-2', true);
+  expect((await deck.refresh(slots)).get('auto-1')?.label).toBe(a.title);
+  snap.panes = [b, shell, a];
+  const filled = await deck.refresh(slots);
+  expect(filled.get('auto-1')?.label).toBe(a.title);
+  expect(filled.get('auto-2')?.label).toBe(b.title);
+  expect(filled.get('manual')?.state).toBe('unmapped');
+  expect(store.mappedCount()).toBe(0);
+  expect(await deck.press('auto-2')).toBe('focused');
+  expect(focused).toEqual([b.handle]);
+
+  snap.panes = [a, shell];
+  snap.omittedHostIds = [b.hostId];
+  expect((await deck.refresh(slots)).get('auto-2')?.state).toBe('unreachable');
+  snap.omittedHostIds = [];
+  expect((await deck.refresh(slots)).get('auto-2')?.state).toBe('unmapped');
+  deck.configure('manual', { paneKey: a.paneKey });
+  const pinned = await deck.refresh(slots);
+  expect(pinned.get('auto-1')?.state).toBe('unmapped');
+  expect(pinned.get('manual')?.label).toBe(a.title);
+});
+
 it('keeps a mapping when its host is down and shows unreachable', async () => {
   const store = new MappingStore();
   const snap: Snapshot = {
