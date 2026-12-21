@@ -27,18 +27,18 @@ test('todos follow the current owner chain, including nested and finished sub-ag
       state: 'ok',
       todos: [
         {
-          todo_id: 'moved',
-          text: 'Review',
+          id: 'moved',
+          title: 'Review',
           actor: 'main',
-          agent_chain: 'main/reviewer',
+          owner: 'main/reviewer',
           state: 'open',
         },
-        { todo_id: 'old', text: 'Keep going', actor: 'hook:plan_mirror', state: 'open' },
+        { id: 'old', title: 'Keep going', actor: 'hook:plan_mirror', state: 'open' },
         {
-          todo_id: 'nested',
-          text: 'Check the logs',
+          id: 'nested',
+          title: 'Check the logs',
           actor: 'reviewer',
-          agent_chain: 'main/reviewer/agent-12345678',
+          owner: 'main/reviewer/agent-12345678',
           state: 'done',
         },
       ],
@@ -54,5 +54,34 @@ test('todos follow the current owner chain, including nested and finished sub-ag
       ['Reviewer', ['moved']],
       ['Reviewer / Sub-agent 12345678', ['nested']],
     ],
+  );
+});
+
+test('groups reports and memory by owner and hides finished agents by default', () => {
+  const store = {
+    state: 'ok',
+    reports: [{ id: 'report', title: 'Finding', owner: 'main/runner' }],
+    memory: [{ id: 'memory', title: 'Context', owner: 'main/runner' }],
+  };
+  const session = {
+    children: [
+      { id: 'runner', name: 'Test runner', state: { kind: 'done' } },
+      { id: 'reviewer', name: 'Reviewer', state: { kind: 'waiting' } },
+    ],
+  };
+  const output = main.makeSections(store, session);
+  for (const id of ['reports', 'memory']) {
+    assert.equal(output.find((section) => section.id === id).groups[0].label, 'Test runner');
+  }
+  assert.deepEqual(
+    output.find((section) => section.id === 'agents').items.map((item) => item.title),
+    ['Reviewer'],
+  );
+  const history = main.makeSections(store, session, [
+    [{ field: 'activity', operator: 'is', value: 'inactive' }],
+  ]);
+  assert.deepEqual(
+    history.find((section) => section.id === 'agents').items.map((item) => item.title),
+    ['Test runner'],
   );
 });

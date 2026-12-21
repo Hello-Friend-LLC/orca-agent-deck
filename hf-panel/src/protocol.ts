@@ -1,3 +1,5 @@
+import type { FilterQuery, FilterTab } from './filters.ts';
+
 export interface PanelSession {
   key: string;
   title: string;
@@ -18,10 +20,16 @@ export interface ItemGroup {
   items: Item[];
 }
 
+export interface OwnerOption {
+  value: string;
+  label: string;
+}
+
 interface SectionLabels {
-  id: string;
+  id: 'session' | FilterTab;
   label: string;
   empty: string;
+  owners?: OwnerOption[];
 }
 
 export type Section = SectionLabels &
@@ -37,6 +45,6 @@ export interface Snapshot {
 
 declare module 'orca' {
   interface PluginRequests {
-    'hf.snapshot': { input: { selected?: string }; output: Snapshot };
+    'hf.snapshot': { input: { selected?: string; filter?: FilterQuery }; output: Snapshot };
   }
 }

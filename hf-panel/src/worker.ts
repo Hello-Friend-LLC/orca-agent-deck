@@ -9,6 +9,8 @@ import {
   selectedChat,
 } from '../../packages/adapter-runtime/src/index.ts';
 import type { Item, ItemGroup, Section, Snapshot } from './protocol.ts';
+import { activityOf, DEFAULT_AGENT_CONDITIONS, matchesConditions } from './filters.ts';
+import type { Conditions, RecordTab } from './filters.ts';
 
 type AgentRow = {
   paneKey: string;
@@ -36,27 +38,24 @@ type Worktree = {
   agents?: AgentRow[];
 };
 
+interface StoreRecord {
+  id: string;
+  title: string;
+  state?: string;
+  owner?: string;
+  kind?: string;
+  detail?: string;
+  actor?: string;
+  tracker_id?: string;
+}
+
 interface Store {
   state: string;
   session?: { host?: string; work_id?: string; state?: string; updated_at?: number } | null;
-  todos?: {
-    todo_id: string;
-    text: string;
-    state: string;
-    actor?: string;
-    agent_chain?: string;
-    tracker_id?: string;
-    detail?: string;
-  }[];
-  memory?: { mem_id: string; mem_key?: string; text: string }[];
-  reports?: {
-    report_id: string;
-    kind: string;
-    title: string;
-    detail?: string;
-    state: string;
-    actor?: string;
-  }[];
+  todos?: StoreRecord[];
+  memory?: StoreRecord[];
+  reports?: StoreRecord[];
+  owners?: Partial<Record<RecordTab, string[]>>;
 }
 
 const HF_HELPER = fileURLToPath(new URL('../provider/snapshot.py', import.meta.url));
@@ -72,22 +71,29 @@ const SOURCE_MESSAGES: Record<string, string> = {
   unavailable: 'HF session data is temporarily unavailable.',
 };
 
-function groupTodos(todos: NonNullable<Store['todos']>, names: Map<string, string>): ItemGroup[] {
+function ownerLabel(owner: string, names: Map<string, string>): string {
+  return (
+    owner
+      .split('/')
+      .slice(1)
+      .map((id) => names.get(id) || `Sub-agent ${id.slice(-8)}`)
+      .join(' / ') || 'Main agent'
+  );
+}
+
+function groupRecords(records: StoreRecord[], names: Map<string, string>): ItemGroup[] {
   const groups = new Map<string, ItemGroup>();
-  for (const row of todos) {
-    const owner = row.agent_chain || 'main';
+  for (const row of records) {
+    const owner = row.owner || 'main';
     let group = groups.get(owner);
     if (!group) {
-      const path = owner.split('/').slice(1);
-      const label =
-        path.map((id) => names.get(id) || `Sub-agent ${id.slice(-8)}`).join(' / ') || 'Main agent';
-      group = { id: owner, label, items: [] };
+      group = { id: owner, label: ownerLabel(owner, names), items: [] };
       groups.set(owner, group);
     }
     group.items.push({
-      id: row.todo_id,
-      title: row.text,
-      detail: [[row.actor, row.tracker_id].filter(Boolean).join(' · '), row.detail]
+      id: row.id,
+      title: row.title,
+      detail: [[row.kind, row.actor, row.tracker_id].filter(Boolean).join(' · '), row.detail]
         .filter(Boolean)
         .join('\n'),
       state: row.state,
@@ -101,7 +107,11 @@ function groupTodos(todos: NonNullable<Store['todos']>, names: Map<string, strin
   );
 }
 
-export function makeSections(store: Store, agent?: AgentRow): Section[] {
+export function makeSections(
+  store: Store,
+  agent?: AgentRow,
+  agentConditions: Conditions = DEFAULT_AGENT_CONDITIONS,
+): Section[] {
   const aliases = new Map<string, Item>();
   const names = new Map<string, string>();
   for (const child of [...(agent?.children ?? []), ...(agent?.subagents ?? [])]) {
@@ -120,6 +130,13 @@ export function makeSections(store: Store, agent?: AgentRow): Section[] {
     ['Machine', store.session?.host],
     ['Work item', store.session?.work_id],
   ];
+  const records = (id: RecordTab, label: string, empty: string): Section => ({
+    id,
+    label,
+    empty,
+    groups: groupRecords(store[id] ?? [], names),
+    owners: (store.owners?.[id] ?? []).map((value) => ({ value, label: ownerLabel(value, names) })),
+  });
   return [
     {
       id: 'session',
@@ -129,40 +146,20 @@ export function makeSections(store: Store, agent?: AgentRow): Section[] {
         title && detail ? [{ id: title, title, detail }] : [],
       ),
     },
-    {
-      id: 'todos',
-      label: 'Todos',
-      empty: 'No session todos to display.',
-      groups: groupTodos(store.todos ?? [], names),
-    },
-    {
-      id: 'reports',
-      label: 'Reports',
-      empty: 'No reports for this session.',
-      items: (store.reports ?? []).map((row) => ({
-        id: row.report_id,
-        title: row.title,
-        detail: [[row.kind.replaceAll('-', ' '), row.actor].filter(Boolean).join(' · '), row.detail]
-          .filter(Boolean)
-          .join('\n'),
-        state: row.state,
-      })),
-    },
-    {
-      id: 'memory',
-      label: 'Memory',
-      empty: 'No session memory notes to display.',
-      items: (store.memory ?? []).map((row) => ({
-        id: row.mem_id,
-        title: row.mem_key || row.text,
-        ...(row.mem_key ? { detail: row.text } : {}),
-      })),
-    },
+    records('todos', 'Todos', 'No session todos to display.'),
+    records('reports', 'Reports', 'No reports for this session.'),
+    records('memory', 'Memory', 'No session memory notes to display.'),
     {
       id: 'agents',
       label: 'Sub-agents',
       empty: 'Orca has no sub-agent rows for this session.',
-      items: [...aliases.values()].slice(0, 60),
+      items: [...aliases.values()]
+        .filter((item) =>
+          matchesConditions(agentConditions, (field) =>
+            field === 'activity' ? activityOf(item.state) : item[field as keyof Item],
+          ),
+        )
+        .slice(0, 60),
     },
   ];
 }
@@ -250,6 +247,7 @@ export default function activate(orca: OrcaWorkerApi) {
         paneKey: row.paneKey,
         workspaceKey: worktreeId,
         local: workspace?.hostId === 'local',
+        filter: input?.filter?.section !== 'agents' ? input?.filter : undefined,
       },
       signal,
     );
@@ -264,7 +262,11 @@ export default function activate(orca: OrcaWorkerApi) {
         state: item.state ?? 'unknown',
       })),
       source: SOURCE_MESSAGES[store.state] ?? SOURCE_MESSAGES.unavailable!,
-      sections: makeSections(store, row),
+      sections: makeSections(
+        store,
+        row,
+        input?.filter?.section === 'agents' ? input.filter.groups : undefined,
+      ),
     };
   });
 }

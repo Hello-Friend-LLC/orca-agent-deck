@@ -33,9 +33,9 @@ class ProviderTests(unittest.TestCase):
                 con.close()
             actual = read_store("selected")
             self.assertEqual(actual["state"], "ok")
-            self.assertEqual([row["mem_id"] for row in actual["memory"]], ["M1"])
-            self.assertEqual([row["todo_id"] for row in actual["todos"]], ["T1"])
-            self.assertEqual(actual["todos"][0]["agent_chain"], "main")
+            self.assertEqual([row["id"] for row in actual["memory"]], ["M1"])
+            self.assertEqual([row["id"] for row in actual["todos"]], ["T1"])
+            self.assertEqual(actual["todos"][0]["owner"], "main")
             self.assertEqual(actual["reports"], [])
             self.assertEqual(read_store("missing")["state"], "not-found")
 
@@ -49,11 +49,13 @@ class ProviderTests(unittest.TestCase):
                      ('selected','T1','Check build','open','main',NULL,2,NULL,NULL,'Run the target tests'),
                      ('selected','R1','[open:rollup wi-worker 111] Address the report','open','worker',NULL,99,
                       'report:111:open.rollup:owed',NULL,NULL);
-                    CREATE TABLE session_reports (session_id,report_id,kind,title,detail,state,actor,updated_at);
+                    CREATE TABLE session_reports (session_id,report_id,kind,title,detail,state,actor,updated_at,agent_chain);
                     INSERT INTO session_reports VALUES
-                     ('selected','C1','finding-candidate','Unexpected shutdown','Evidence','captured','main',100),
-                     ('selected','C2','observation','Reviewed','','archived','main',101),
-                     ('other','C3','observation','Other session','','captured','main',101);
+                     ('selected','C1','finding-candidate','Unexpected shutdown','Evidence','captured','main',100,'main/child'),
+                     ('selected','C2','observation','Reviewed','','archived','main',101,'main'),
+                     ('other','C3','observation','Other session','','captured','main',101,'main');
+                    CREATE TABLE session_mems (session_id,mem_id,mem_key,text,state,updated_at,agent_chain);
+                    INSERT INTO session_mems VALUES ('selected','M1','context','Keep','active',1,'main/child');
                 """)
                 con.executemany(
                     "INSERT INTO session_todos VALUES (?,?,'Other report','open','worker',NULL,?,"
@@ -62,12 +64,20 @@ class ProviderTests(unittest.TestCase):
                 )
             actual = read_store("selected")
             self.assertEqual(actual["state"], "ok")
-            self.assertEqual([(row["todo_id"], row["detail"]) for row in actual["todos"]],
+            self.assertEqual([(row["id"], row["detail"]) for row in actual["todos"]],
                              [("T1", "Run the target tests")])
-            self.assertEqual([row["report_id"] for row in actual["reports"][:2]], ["C1", "todo:R1"])
-            self.assertEqual(actual["reports"][1]["title"], "Address the report")
-            self.assertEqual(actual["reports"][1]["state"], "needs owner")
-            self.assertEqual(len(actual["reports"]), 61)
+            self.assertEqual({row["id"]: row["owner"] for row in actual["reports"] if row["id"] in ("C1", "todo:R1")},
+                             {"C1": "main/child", "todo:R1": "main"})
+            legacy = next(row for row in actual["reports"] if row["id"] == "todo:R1")
+            self.assertEqual(legacy["title"], "Address the report")
+            self.assertEqual(legacy["state"], "needs owner")
+            self.assertEqual(actual["memory"][0]["owner"], "main/child")
+            self.assertEqual(len(actual["reports"]), 80)
+            result = read_store("selected", {"section": "reports", "groups": [
+                [{"field": "owner", "operator": "is", "value": "main/child"}]
+            ]})
+            self.assertEqual([row["id"] for row in result["reports"]], ["C1"])
+            self.assertEqual(result["owners"]["reports"], ["main", "main/child"])
 
     def test_large_main_backlog_keeps_other_owners_visible(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"HF_SESSION_SENTINEL_HOME": folder}):
@@ -84,26 +94,46 @@ class ProviderTests(unittest.TestCase):
                 )
             rows = read_store("selected")["todos"]
             self.assertEqual(len(rows), 60)
-            self.assertEqual([row["todo_id"] for row in rows if row["agent_chain"] == "main/child"],
+            self.assertEqual([row["id"] for row in rows if row["owner"] == "main/child"],
                              ["assigned", "closed"])
 
-    def test_resolver_passes_exact_parameters_and_only_runs_on_known_hosts(self):
+    def test_filters_compose_and_or_before_limits(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"HF_SESSION_SENTINEL_HOME": folder}):
+            with closing(sqlite3.connect(Path(folder) / "sentinel.db")) as con, con:
+                con.executescript("""
+                    CREATE TABLE session_todos (session_id,todo_id,text,state,actor,tracker_id,updated_at,agent_chain);
+                    INSERT INTO session_todos VALUES
+                      ('selected','old','Review café %','done','main',NULL,1,'main'),
+                      ('selected','noise','Review café','open','main',NULL,2,'main'),
+                      ('selected','other','Run the suite','open','child',NULL,3,'main/child'),
+                      ('different','foreign','Review café %','done','main',NULL,4,'main');
+                """)
+                con.executemany(
+                    "INSERT INTO session_todos VALUES ('selected',?,'New work','open','main',NULL,?,NULL)",
+                    [(f"T{i}", i + 20) for i in range(65)],
+                )
+            query = {"section": "todos", "groups": [
+                [{"field": "title", "operator": "contains", "value": "CAFÉ %"},
+                 {"field": "state", "operator": "is", "value": "done"}],
+                [{"field": "owner", "operator": "is", "value": "main/child"},
+                 {"field": "title", "operator": "notContains", "value": "skip"}],
+            ]}
+            result = read_store("selected", query)
+            self.assertEqual({row["id"] for row in result["todos"]}, {"old", "other"})
+            query["groups"] = [[{"field": "title", "operator": "contains", "value": "%' OR 1=1"}]]
+            result = read_store("selected", query)
+            self.assertEqual(result["state"], "ok")
+            self.assertEqual(result["todos"], [])
+
+    def test_resolver_passes_exact_parameters_and_rejects_unknown_hosts(self):
         def query(statement, params, **kwargs):
             self.assertIn("{chat:String}", statement)
             self.assertEqual(params, {"chat": "chat", "pane": "", "workspace": "", "provider": ""})
             self.assertEqual(kwargs["limit"], 1)
             return {"rows": [["session-1", "known"]]}
         self.assertEqual(lookup("chat", "", "", "", query), ["session-1", "known"])
-        calls = []
-
-        def run_on(host, argv, timeout, registry):
-            calls.append((host, argv[-1], timeout))
-            self.assertEqual(argv[:2], ["python", "-c"])
-            return 0, json.dumps({"state": "ok"}), "", "ssh"
         registry = {"machines": {"known": {}}}
-        self.assertEqual(remote_read("unknown", "session-1", run_on, registry), {"state": "unknown-host"})
-        self.assertEqual(remote_read("known", "session-1", run_on, registry), {"state": "ok"})
-        self.assertEqual(calls, [("known", "session-1", 7)])
+        self.assertEqual(remote_read("unknown", "session-1", registry), {"state": "unknown-host"})
 
 
 if __name__ == "__main__":

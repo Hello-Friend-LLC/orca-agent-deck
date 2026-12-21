@@ -41,12 +41,18 @@ export const sample: Snapshot = {
       id: 'reports',
       label: 'Reports',
       empty: '',
-      items: [
+      groups: [
         {
-          id: 'report-1',
-          title: 'Unexpected shutdown',
-          detail: 'See the captured run log',
-          state: 'captured',
+          id: 'main/agent-1',
+          label: 'Reviewer',
+          items: [
+            {
+              id: 'report-1',
+              title: 'Unexpected shutdown',
+              detail: 'See the captured run log',
+              state: 'captured',
+            },
+          ],
         },
       ],
     },
@@ -54,7 +60,13 @@ export const sample: Snapshot = {
       id: 'memory',
       label: 'Memory',
       empty: '',
-      items: [{ id: 'note-1', title: 'Build target', detail: 'Tools only' }],
+      groups: [
+        {
+          id: 'main',
+          label: 'Main agent',
+          items: [{ id: 'note-1', title: 'Build target', detail: 'Tools only' }],
+        },
+      ],
     },
     {
       id: 'agents',

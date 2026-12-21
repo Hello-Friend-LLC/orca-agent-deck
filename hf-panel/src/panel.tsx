@@ -18,26 +18,48 @@ import {
   set,
 } from 'orca';
 import type { PanelContext } from 'orca';
+import { FilterBuilder } from './filter-builder.tsx';
+import { DEFAULT_AGENT_CONDITIONS, NO_CONDITIONS } from './filters.ts';
+import type { Conditions, FilterQuery, FilterTab } from './filters.ts';
 import type { Item, Section, Snapshot } from './protocol.ts';
 
 const data = atom<Snapshot | null>(null);
 const busy = atom(false);
 const failure = atom('');
-const tab = atom('session');
+const tab = atom<Section['id']>('session');
 const manual = atom('auto');
+const filters = atom<Partial<Record<FilterTab, Conditions>>>({});
+const drafts = atom<Partial<Record<FilterTab, Conditions>>>({});
+const loadedFilter = atom<FilterQuery | null>(null);
 let generation = 0;
 let scope: AbortSignal | undefined;
 
-async function refresh(selected?: string) {
+const defaults = (section: FilterTab) =>
+  section === 'agents' ? DEFAULT_AGENT_CONDITIONS : NO_CONDITIONS;
+const applied = (section: FilterTab) => read(filters)[section] ?? defaults(section);
+const selectedSession = () => (read(manual) === 'auto' ? undefined : read(manual));
+
+function resultsMatch(section: FilterTab) {
+  const loaded = read(loadedFilter);
+  const actual = loaded?.section === section ? loaded.groups : defaults(section);
+  return JSON.stringify(actual) === JSON.stringify(applied(section));
+}
+
+async function refresh(selected?: string, section = read(tab)) {
   const request = ++generation;
+  const filter = section === 'session' ? undefined : { section, groups: applied(section) };
   set(busy, true);
   set(failure, '');
   try {
-    const value = await plugin.request('hf.snapshot', selected ? { selected } : {}, {
+    const input = { ...(selected ? { selected } : {}), ...(filter ? { filter } : {}) };
+    const value = await plugin.request('hf.snapshot', input, {
       signal: scope,
       timeoutMs: 22_000,
     });
-    if (request === generation) set(data, value);
+    if (request === generation) {
+      set(loadedFilter, filter ?? null);
+      set(data, value);
+    }
   } catch {
     if (request === generation && !scope?.aborted) set(failure, 'HF Workspace could not refresh.');
   } finally {
@@ -60,8 +82,7 @@ export function setup(ctx: PanelContext) {
   );
   // HF memory and todo changes are external to Orca. Refresh the active view only.
   const timer = setInterval(() => {
-    if (read(ctx.visible) && !read(busy))
-      void refresh(read(manual) === 'auto' ? undefined : read(manual));
+    if (read(ctx.visible) && !read(busy)) void refresh(selectedSession());
   }, 15_000);
   return () => {
     generation++;
@@ -101,18 +122,24 @@ function Entry({ row, compact }: { row: Item; compact: boolean }) {
   );
 }
 
-function SectionRows({ section }: { section: Section }) {
+function SectionRows({ section, filtered }: { section: Section; filtered: boolean }) {
   const { groups, items } = section;
   if (groups?.length) {
     return (
       <Stack gap="xs">
         {groups.map((group) => {
-          const open = group.items.filter((row) => row.state === 'open').length;
+          const open = group.items.filter((row) =>
+            ['open', 'in_progress', 'blocked'].includes(row.state ?? ''),
+          ).length;
           return (
             <Collapsible
               key={encodeURIComponent(group.id)}
               title={group.label}
-              description={`${open} open · ${group.items.length} shown`}
+              description={
+                section.id === 'todos'
+                  ? `${open} open · ${group.items.length} shown`
+                  : `${group.items.length} shown`
+              }
               defaultOpen={groups.length === 1}
             >
               <Stack gap="xs">
@@ -137,8 +164,40 @@ function SectionRows({ section }: { section: Section }) {
   }
   return (
     <Text size="sm" muted>
-      {section.empty}
+      {filtered ? 'No records match these filters.' : section.empty}
     </Text>
+  );
+}
+
+function FilteredSection({ section }: { section: Section & { id: FilterTab } }) {
+  const id = section.id;
+  const rules = applied(id);
+  const draft = read(drafts)[id] ?? rules;
+  const apply = (groups: Conditions) => {
+    set(filters, { ...read(filters), [id]: groups });
+    set(drafts, { ...read(drafts), [id]: groups });
+    void refresh(selectedSession(), id);
+  };
+  return (
+    <Stack gap="sm">
+      <FilterBuilder
+        section={id}
+        applied={rules}
+        draft={draft}
+        owners={section.owners ?? []}
+        busy={read(busy)}
+        onDraft={(groups) => set(drafts, { ...read(drafts), [id]: groups })}
+        onApply={apply}
+        onReset={() => apply(defaults(id))}
+      />
+      {resultsMatch(id) ? (
+        <SectionRows section={section} filtered={rules.length > 0} />
+      ) : (
+        <Text size="sm" muted>
+          {read(failure) ? 'Could not load filtered results.' : 'Updating results…'}
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -161,7 +220,7 @@ export default function HfWorkspace() {
           variant="ghost"
           size="sm"
           disabled={loading}
-          onPress={() => refresh(read(manual) === 'auto' ? undefined : read(manual))}
+          onPress={() => refresh(selectedSession())}
         >
           Refresh
         </Button>
@@ -190,11 +249,28 @@ export default function HfWorkspace() {
           <Tabs
             label="HF Workspace sections"
             value={read(tab)}
-            onChange={(value) => set(tab, value)}
+            onChange={(value) => {
+              const next = value as Section['id'];
+              set(tab, next);
+              if (next !== 'session' && (!resultsMatch(next) || read(busy))) {
+                void refresh(selectedSession(), next);
+              }
+            }}
           >
             {result.sections.map((section) => (
               <Tab key={section.id} value={section.id} label={section.label}>
-                <SectionRows key={result.selected || undefined} section={section} />
+                {section.id === 'session' ? (
+                  <SectionRows
+                    key={result.selected || undefined}
+                    section={section}
+                    filtered={false}
+                  />
+                ) : (
+                  <FilteredSection
+                    key={result.selected || undefined}
+                    section={{ ...section, id: section.id }}
+                  />
+                )}
               </Tab>
             ))}
           </Tabs>

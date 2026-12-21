@@ -1,11 +1,11 @@
 """Resolve exact Orca identities against existing HF telemetry and read their owning store."""
-import base64
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
-import zlib
+import time
 
 from read_store import read_store
 
@@ -41,16 +41,47 @@ def lookup(orca_id, pane, workspace, provider_id, query):
     return next(iter(result["rows"]), None)
 
 
-def remote_read(host, session_id, run_on, registry):
+def remote_read(host, session_id, registry, query=None):
     if host not in registry.get("machines", {}):
         return {"state": "unknown-host"}
-    # Send the shipped, read-only collector inline so no collector or service has to be
-    # installed on the session host. Its only argument is the exact, validated session ID.
-    source = Path(__file__).with_name("read_store.py").read_bytes()
-    blob = base64.b64encode(zlib.compress(source)).decode("ascii")
-    loader = f"import base64,zlib;exec(zlib.decompress(base64.b64decode('{blob}')))"
-    code, out, _, _ = run_on(host, ["python", "-c", loader, session_id], 7, registry=registry)
-    return json.loads(out) if code == 0 else {"state": "remote-unavailable"}
+
+    # Feed the collector over SSH stdin to stay within Windows' remote-command
+    # length limit without installing or writing a collector on the session host.
+    import hf_machine
+    from supervisor import remote_exec
+    import hfproc
+
+    host = hf_machine.launch_host(host, registry)
+    cfg = hf_machine.fleet_entry(host, registry)
+    transport = cfg.get("transport") or remote_exec.TRANSPORT_SSH22
+    if transport == "local":
+        transport = remote_exec.TRANSPORT_SSH22
+    key = remote_exec.fleet_ssh_key_path()
+    source = Path(__file__).with_name("read_store.py").read_text(encoding="utf-8")
+    payload = json.dumps([source, json.dumps(query)]).encode("ascii")
+    loader = "import json,sys;s,q=json.load(sys.stdin);sys.argv.append(q);exec(s)"
+    args = ["python", "-B", "-c", loader, session_id]
+    deadline = time.monotonic() + 7
+
+    def run(current):
+        windows = current == remote_exec.TRANSPORT_SSH22 and not remote_exec.is_linux_host(cfg)
+        command = remote_exec.build_ssh22_remote_command(args) if windows else remote_exec.build_wsl_remote_command(args)
+        return hfproc.run(
+            remote_exec.build_ssh_argv(cfg, key, command, transport=current),
+            input=payload, capture_output=True, timeout=max(0.1, deadline - time.monotonic()),
+        )
+
+    try:
+        result = run(transport)
+        if (transport == remote_exec.TRANSPORT_SSH22 and not remote_exec.is_linux_host(cfg)
+                and cfg.get("ssh_port") and time.monotonic() < deadline
+                and remote_exec.is_connect_failure(result.returncode, result.stderr.decode("utf-8", "replace"))):
+            result = run(remote_exec.TRANSPORT_WSL)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return {"state": "remote-unavailable"}
 
 
 def identifier(data, key):
@@ -63,8 +94,9 @@ def snapshot(data):
     chat = identifier(data, "orcaId")
     pane = identifier(data, "paneKey")
     workspace = identifier(data, "workspaceKey")
+    query = data.get("filter")
     if provider_id and data.get("local") is True:
-        local = read_store(provider_id)
+        local = read_store(provider_id, query)
         if local["state"] == "ok":
             return local
     root = automation_root()
@@ -88,9 +120,8 @@ def snapshot(data):
     registry = hf_machine.load_registry()
     host = next((key for key in registry.get("machines", {}) if key.casefold() == host.casefold()), host)
     if hf_machine.same_machine(host, hf_machine.this_machine()):
-        return read_store(session_id)
-    from supervisor.remote_exec import run_on
-    return remote_read(host, session_id, run_on, registry)
+        return read_store(session_id, query)
+    return remote_read(host, session_id, registry, query)
 
 
 if __name__ == "__main__":

@@ -9,14 +9,22 @@ also stay on a selected session while you work within the same workspace.
 The panel displays the HF work-item ID when the session is linked. Orca reports
 the sub-agent rows. The sidebar treats session content as display text.
 
-**Todos** groups short goals by their main agent or sub-agent owner. Expand a
-group to see its todos, then expand a row for the original text or evidence.
+**Todos**, **Reports**, and **Memory** group records by their main agent or
+sub-agent owner. Expand a group to see its records, then expand a row for the
+original text or evidence.
 **Reports** shows observations, finding candidates, and handoffs from the local
 session report store, including sessions without a work item. It also shows
 older worker report rows and their ownership status. Capture an ad hoc report
 with `tools/session_sentinel/session_report.py add` on the session's host.
 Review candidates at session closeout and file a tracker finding explicitly
 when it warrants a durable record across sessions.
+
+Use **Filters** to add conditions and apply them to the selected tab. Conditions
+within a group must all match. Add an OR group to match a different set of
+conditions. Record filters search the selected session before the display
+limit. Sub-agents starts with **Activity is Active**. Remove that condition
+and apply to include finished agents, or change the value to **Inactive** to
+show only their history. **Reset** restores the selected tab's defaults.
 
 The worker uses Python 3 and the existing HF automation checkout to link an
 Orca session to its sentinel records. A local provider ID can resolve directly
