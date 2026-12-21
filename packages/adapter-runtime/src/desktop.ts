@@ -1,4 +1,4 @@
-import type { Exec } from '@orca-agent-deck/adapter-cli';
+import { activePaneKey, type Exec } from '@orca-agent-deck/adapter-cli';
 import type { RuntimeClient } from './client.ts';
 
 type Runtime = Pick<RuntimeClient, 'call'>;
@@ -22,7 +22,12 @@ export interface DesktopTab extends WorkspaceRef {
   title: string;
 }
 
-export type DesktopTabs = (workspace: WorkspaceRef) => Promise<DesktopTab[]>;
+interface DesktopSelection {
+  tabs: DesktopTab[];
+  active?: DesktopTab;
+}
+
+export type DesktopTabs = (workspace: WorkspaceRef) => Promise<DesktopSelection>;
 
 export const runtimeEnvironment = (hostId: string): string | undefined =>
   hostId.startsWith('runtime:') ? decodeURIComponent(hostId.slice('runtime:'.length)) : undefined;
@@ -79,7 +84,8 @@ export async function selectedTab(
     };
   }
   if (!runtimeEnvironment(workspace.hostId) || !pairedTabs) return null;
-  const candidates = await pairedTabs(workspace);
+  const { tabs: candidates, active } = await pairedTabs(workspace);
+  if (active) return active;
   if (
     lastReveal?.hostId === workspace.hostId &&
     lastReveal.workspaceKey === workspace.workspaceKey
@@ -108,18 +114,28 @@ interface PairedTerminal {
   orphaned?: boolean;
 }
 
-export async function listPairedTabs(exec: Exec, workspace: WorkspaceRef): Promise<DesktopTab[]> {
+export async function listPairedTabs(
+  exec: Exec,
+  workspace: WorkspaceRef,
+): Promise<DesktopSelection> {
   const environment = runtimeEnvironment(workspace.hostId);
-  if (!environment) return [];
+  if (!environment) return { tabs: [] };
   const args = ['--worktree', workspaceSelector(workspace), '--environment', environment, '--json'];
   const [agents, terminals] = await Promise.all([
     exec(['agent', 'list', ...args])
       .then((out) => (JSON.parse(out) as { result?: { agents: PairedAgent[] } }).result?.agents)
       .catch(() => undefined),
-    exec(['terminal', 'list', ...args])
+    exec(['terminal', 'list', '--include-visual-layouts', ...args])
       .then(
         (out) =>
-          (JSON.parse(out) as { result?: { terminals: PairedTerminal[] } }).result?.terminals,
+          (
+            JSON.parse(out) as {
+              result?: {
+                terminals: PairedTerminal[];
+                visualLayouts?: Parameters<typeof activePaneKey>[0];
+              };
+            }
+          ).result,
       )
       .catch(() => undefined),
   ]);
@@ -135,7 +151,7 @@ export async function listPairedTabs(exec: Exec, workspace: WorkspaceRef): Promi
         title: row.title || 'Chat',
       });
   }
-  for (const row of terminals ?? []) {
+  for (const row of terminals?.terminals ?? []) {
     if (
       row.worktreeId !== workspace.workspaceKey ||
       row.orphaned ||
@@ -150,7 +166,13 @@ export async function listPairedTabs(exec: Exec, workspace: WorkspaceRef): Promi
       title: row.title || 'Terminal',
     });
   }
-  return [...tabs.values()];
+  const key = activePaneKey(terminals?.visualLayouts, workspace.workspaceKey);
+  const pane = key ? paneTab(key) : null;
+  const tab = pane ? tabs.get(pane.tabId) : undefined;
+  return {
+    tabs: [...tabs.values()],
+    active: tab && pane ? { ...tab, leafId: pane.leafId } : undefined,
+  };
 }
 
 export async function focusTab(runtime: Runtime, tab: DesktopTab): Promise<boolean> {

@@ -70,9 +70,11 @@ describe('Orca workspace controls', () => {
           ? { windows: [{ kind: 'main', view: { activeWorkspace: workspace } }] }
           : { tabs: [] },
       );
-    expect(await selectedTab({ call }, async () => [chat, terminal])).toBeNull();
-    expect(await selectedTab({ call }, async () => [chat])).toEqual(chat);
-    expect(await selectedTab({ call }, async () => [chat, terminal], terminal)).toEqual(terminal);
+    expect(await selectedTab({ call }, async () => ({ tabs: [chat, terminal] }))).toBeNull();
+    expect(await selectedTab({ call }, async () => ({ tabs: [chat] }))).toEqual(chat);
+    expect(await selectedTab({ call }, async () => ({ tabs: [chat, terminal] }), terminal)).toEqual(
+      terminal,
+    );
   });
 
   it('discovers native bot and terminal tabs by their host-scoped pane addresses', async () => {
@@ -92,6 +94,15 @@ describe('Orca workspace controls', () => {
                 ],
               }
             : {
+                visualLayouts: [
+                  {
+                    worktreeId: 'ws1',
+                    root: {
+                      activeTabId: 'term-b',
+                      tabs: [{ tabId: 'term-b', activeLeafId: 'l2' }],
+                    },
+                  },
+                ],
                 terminals: [
                   {
                     tabId: 'term-b',
@@ -112,7 +123,10 @@ describe('Orca workspace controls', () => {
               },
       }),
     );
-    expect(await listPairedTabs(cli, workspace)).toEqual([{ ...chat, leafId: 'leaf-a' }, terminal]);
+    expect(await listPairedTabs(cli, workspace)).toEqual({
+      tabs: [chat, terminal],
+      active: { ...terminal, leafId: 'l2' },
+    });
   });
 
   it('opens a real diff without changing the working tree', async () => {
