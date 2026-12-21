@@ -80,7 +80,13 @@ REMOTE_CLEAN = REMOTE_PATH + "p.unlink(missing_ok=True)"
 
 
 def send_collector(run_on, host, session_id, payload, registry):
-    chunks = [payload[i:i + REMOTE_CHUNK_SIZE] for i in range(0, len(payload), REMOTE_CHUNK_SIZE)]
+    platform = registry.get("machines", {}).get(host, {}).get("platform") or "windows"
+    windows = platform.lower() == "windows"
+    python = "python" if windows else "python3"
+    chunks = (
+        [payload[i:i + REMOTE_CHUNK_SIZE] for i in range(0, len(payload), REMOTE_CHUNK_SIZE)]
+        if windows else [payload]
+    )
     token = uuid4().hex if len(chunks) > 1 else ""
     deadline = time.monotonic() + 7
 
@@ -89,7 +95,7 @@ def send_collector(run_on, host, session_id, payload, registry):
         if remaining <= 0:
             return (124, "", "", "")
         return run_on(
-            host, ["python", "-B", "-c", code, *args], remaining,
+            host, [python, "-B", "-c", code, *args], remaining,
             registry=registry, mutating=bool(token),
         )
 

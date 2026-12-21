@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "hf-workspace",
   "name": "HF Workspace",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "HF session reports, todos, memory, and sub-agent status in one Orca sidebar.",
   "engines": {
     "orca": ">=1.4.314"

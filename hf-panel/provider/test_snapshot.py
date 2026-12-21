@@ -156,6 +156,14 @@ class ProviderTests(unittest.TestCase):
         registry = {"machines": {"known": {}}}
         self.assertEqual(remote_read("unknown", "session-1", registry), {"state": "unknown-host"})
 
+    def test_linux_collector_uses_python3(self):
+        def run(host, argv, timeout, **kwargs):
+            self.assertEqual(argv[:5], ["python3", "-B", "-c", REMOTE_COLLECT, ""])
+            self.assertFalse(kwargs["mutating"])
+            return 0, '{"state":"ok"}', "", ""
+        registry = {"machines": {"linux-agent": {"platform": "linux"}}}
+        self.assertEqual(send_collector(run, "linux-agent", "session", "payload" * 500, registry), {"state": "ok"})
+
     def test_ssh_payload_chunks_reassemble_and_leave_no_scratch_file(self):
         with tempfile.TemporaryDirectory() as folder:
             env = {**os.environ, "TMP": folder, "TEMP": folder, "TMPDIR": folder}
