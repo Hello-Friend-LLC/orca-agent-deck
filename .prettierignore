@@ -7,3 +7,5 @@ test/fixtures
 out
 agent-deck.code-workspace
 orca-plugin/main.mjs
+hf-panel/src/worker.mjs
+hf-panel/.orca

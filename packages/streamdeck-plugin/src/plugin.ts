@@ -17,6 +17,13 @@ import { FileSlotStorage, defaultMappingsPath } from './mapping-file.ts';
 import { PaneSlot } from './actions/pane-slot.ts';
 import { StatusKey } from './actions/status.ts';
 import { AttentionKey } from './actions/attention.ts';
+import {
+  ChatHistory,
+  NeedsMeKey,
+  ChatSwitchKey,
+  ReviewKey,
+  HfPanelKey,
+} from './actions/workspace-controls.ts';
 import { BridgedAdapter, PROTOCOL_VERSION } from '@orca-agent-deck/adapter-bridge';
 import { bridgeServer, deckConnected, startBridge, statusFeed, stopBridge } from './bridge.ts';
 
@@ -232,6 +239,11 @@ paneSlot.setInfoKeys([
 ]);
 streamDeck.actions.registerAction(statusKey);
 streamDeck.actions.registerAction(attentionKey);
+const chatHistory = new ChatHistory(runtime);
+streamDeck.actions.registerAction(new NeedsMeKey(controller));
+streamDeck.actions.registerAction(new ChatSwitchKey(controller, chatHistory));
+streamDeck.actions.registerAction(new ReviewKey(controller, runtime));
+streamDeck.actions.registerAction(new HfPanelKey(controller, runtime));
 // A new key theme or high contrast (Property Inspector, Appearance): every key on every device, right away.
 appearance.onChange(() => {
   void pushDeck(true).catch(logFailure('deck push'));
@@ -240,6 +252,8 @@ appearance.onChange(() => {
   void attentionKey.repaint().catch(logFailure('key refresh'));
 });
 await streamDeck.connect();
+void chatHistory.observe();
+setInterval(() => void chatHistory.observe(), 2000);
 /**
  * Reads the global settings once, right after connect, so an inspector opened before the first key never sees the
  * default appearance. Every later write merges into them: the slots cache, host aliases and the appearance share them.

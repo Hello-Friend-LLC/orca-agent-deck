@@ -132,6 +132,41 @@ it('keeps the newest transcript-active cohort and frees a key when a newer agent
   ]);
 });
 
+it('cycles only waiting approvals and questions in arrival order', async () => {
+  const older = pane('question:1');
+  const newer = pane('approval:1');
+  const crashed = pane('crashed:1', { exitCause: 'crash' });
+  const snap: Snapshot = {
+    panes: [newer, crashed, older],
+    omittedHostIds: [],
+    statuses: [
+      { paneKey: newer.paneKey, state: 'blocked', stateStartedAt: 200 },
+      { paneKey: older.paneKey, state: 'working', awaiting: 'question', stateStartedAt: 100 },
+    ],
+  };
+  const { a, focused } = fake(snap);
+  const deck = new DeckController(a, new MappingStore());
+  await deck.refresh(['slot']);
+  expect(deck.waitingForUser()).toBe(2);
+  expect(await deck.pressNeedsMe()).toBe('focused');
+  expect(await deck.pressNeedsMe()).toBe('focused');
+  expect(await deck.pressNeedsMe()).toBe('focused');
+  expect(focused).toEqual([older.handle, newer.handle, older.handle]);
+});
+
+it('keeps a recent agent eligible when its persistent pin is on another page', async () => {
+  const live = pane('live:1', { transcriptActivityAt: 123 });
+  const d = new DeckController(
+    fake({ panes: [live], omittedHostIds: [], statuses: [] }).a,
+    new MappingStore(),
+  );
+  await d.refresh(['pin']);
+  d.configure('pin', { paneKey: live.paneKey });
+  d.setAutoSlot('recent', 'recent');
+  expect((await d.refresh(['recent'])).get('recent')?.label).toBe(live.title);
+  expect((await d.refresh(['pin'])).get('pin')?.label).toBe(live.title);
+});
+
 it('keeps a mapping when its host is down and shows unreachable', async () => {
   const store = new MappingStore();
   const snap: Snapshot = {

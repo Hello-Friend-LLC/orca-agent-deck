@@ -1,0 +1,41 @@
+# HF Workspace for Orca
+
+HF Workspace is an independent Orca sidebar for HF session metadata, memory,
+todos and sub-agents. Open it from Orca's panel picker or the HF Workspace
+palette command. The Stream Deck shortcut opens the same sidebar.
+
+The session selector follows the current workspace and chat by default. It can
+also stay on a selected session while you work within the same workspace.
+The panel displays the HF work-item ID when the session is linked. Orca reports
+the sub-agent rows. The sidebar treats session content as display text.
+
+The worker uses Python 3 and the existing HF automation checkout to link an
+Orca session to its sentinel records. A local provider ID can resolve directly
+in the local store. For a paired session, HF's existing identity telemetry
+identifies the owner. The worker reads that host through the configured fleet
+SSH transport. It opens SQLite in read-only mode and uses the existing SSH
+credentials. When the identity or host is unavailable, the sidebar reports
+which data is missing.
+
+If the desktop can't find the checkout, set `HF_AUTOMATION_ROOT` to its path
+before starting Orca. For a custom Python location set `HF_PANEL_PYTHON`.
+
+## Build and check
+
+Run these from the fork root with Orca 1.4.314 or newer.
+
+```sh
+orca plugin types hf-panel --json
+pnpm hf:build
+pnpm exec tsc -p hf-panel
+orca plugin validate hf-panel --json
+orca plugin test hf-panel --json
+orca plugin check hf-panel --json
+python -m unittest discover -s hf-panel/provider
+```
+
+The local installable folder needs `orca-plugin.json`,
+`src/panel.tsx`, `src/worker.mjs`, and the two provider files.
+A new section supplies an ID, a tab label, display rows, and an empty-state
+message through the worker's existing snapshot response. The panel renders
+sections from that response.

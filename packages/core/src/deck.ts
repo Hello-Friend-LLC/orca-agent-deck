@@ -337,32 +337,35 @@ export class DeckController {
     const id = (b: PaneBinding) => `${b.executionHostId ?? LOCAL_HOST}\0${b.paneKey}`;
     const pinned = new Set(this.store.bindings().map(id));
     const available = new Map<string, PaneBinding>();
-    const recent = new Map<string, number>();
+    const visiblePins = new Set(
+      slots.flatMap((slot) => {
+        const pane = this.store.get(slot)?.pane;
+        return pane ? [id(pane)] : [];
+      }),
+    );
+    const recent = new Map<string, { binding: PaneBinding; at: number }>();
     // Fill vacancies with agents needing attention first, then the remaining live agents.
     const panes = [...this.urgentPanes().map(({ pane }) => pane), ...this.snapshot.panes];
     for (const pane of panes) {
       if ((!pane.agentType && !endedBadly(pane)) || pane.orphaned || !pane.connected) continue;
       const binding = bindingOf(pane);
       const key = id(binding);
-      if (pinned.has(key)) continue;
-      available.set(key, binding);
-      if (pane.transcriptActivityAt) recent.set(key, pane.transcriptActivityAt);
+      if (!pinned.has(key)) available.set(key, binding);
+      if (pane.transcriptActivityAt && !visiblePins.has(key))
+        recent.set(key, { binding, at: pane.transcriptActivityAt });
     }
 
     const autoSlots = slots.filter(
       (slot) => this.autoSlots.has(slot) && !this.store.get(slot)?.pane,
     );
     const recentCount = autoSlots.filter((slot) => this.autoSlots.get(slot) === 'recent').length;
-    const recentKeys = [...recent]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, recentCount)
-      .map(([key]) => key);
-    const recentAvailable = new Map<string, PaneBinding>();
-    for (const key of recentKeys) {
-      const binding = available.get(key);
-      if (binding) recentAvailable.set(key, binding);
-      available.delete(key);
-    }
+    const recentAvailable = new Map(
+      [...recent]
+        .sort((a, b) => b[1].at - a[1].at || a[0].localeCompare(b[0]))
+        .slice(0, recentCount)
+        .map(([key, value]) => [key, value.binding]),
+    );
+    for (const key of recentAvailable.keys()) available.delete(key);
     const candidatesFor = (slot: string) =>
       this.autoSlots.get(slot) === 'recent' ? recentAvailable : available;
     const wanted = new Set(autoSlots);
@@ -688,6 +691,36 @@ export class DeckController {
       finishedOffDeck:
         next.tier === 2 ? next.panes.filter((p) => !onKeys.has(p.paneKey)).length : 0,
     };
+  }
+
+  private lastNeedsMe = '';
+
+  private pendingInput(): PaneInfo[] {
+    return this.urgentPanes()
+      .filter(({ state }) => state === 'needs_input' || state === 'awaiting_reply')
+      .map(({ pane }) => pane)
+      .sort(
+        (a, b) =>
+          (this.statusByKey.get(a.paneKey)?.stateStartedAt ?? 0) -
+          (this.statusByKey.get(b.paneKey)?.stateStartedAt ?? 0),
+      );
+  }
+
+  waitingForUser(): number {
+    return this.pendingInput().length;
+  }
+
+  async pressNeedsMe(): Promise<PressResult> {
+    const queue = this.pendingInput();
+    if (!queue.length) {
+      this.lastNeedsMe = '';
+      return 'unmapped';
+    }
+    const index = queue.findIndex((pane) => paneId(pane) === this.lastNeedsMe);
+    const next = queue[(index + 1) % queue.length];
+    const result = await this.focus(next);
+    if (result === 'focused') this.lastNeedsMe = paneId(next);
+    return result;
   }
 
   /**

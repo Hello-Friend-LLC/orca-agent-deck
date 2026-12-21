@@ -28,6 +28,7 @@
     "orca:build": "node scripts/build-orca-plugin.mjs",
     "orca:check": "node scripts/build-orca-plugin.mjs --check",
     "orca:watch": "node scripts/build-orca-plugin.mjs --watch",
+    "hf:build": "esbuild hf-panel/src/worker.ts --bundle --platform=node --format=esm --external:orca --external:orca/* --outfile=hf-panel/src/worker.mjs",
     "sd:build": "pnpm -C packages/streamdeck-plugin build",
     "sd:validate": "streamdeck validate packages/streamdeck-plugin/pl.1am.orca-agent-deck.sdPlugin",
     "sd:dev": "pnpm sd:build && streamdeck link packages/streamdeck-plugin/pl.1am.orca-agent-deck.sdPlugin && pnpm -C packages/streamdeck-plugin watch",

@@ -1,0 +1,5 @@
+node_modules/
+.orca/
+
+src/worker.mjs
+__pycache__/

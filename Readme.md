@@ -51,9 +51,9 @@ Offline install, building from source and first steps: [Install and quick start]
 - [Architecture](docs/architecture.md)
 - [Bridge protocol](docs/bridge-protocol.md)
 
-## Recent agents on Stream Deck XL
+## Orca Workspace XL
 
-The Hello Friend fork includes an **Orca Recent** profile. Its nine keys occupy
+The Hello Friend fork includes a two-page **Orca Workspace XL** profile. The Recent page uses nine keys in
 the upper-right 3×3 block. They show the agents with the most recent assistant
 messages or tool calls reported by Orca, including paired environments. Plain
 shell output and status changes alone do not enter this list. An agent keeps its
@@ -67,8 +67,22 @@ Build the Stream Deck plugin from this branch. Generate and open the profile in
 Stream Deck using this command and the resulting file.
 
 ```sh
-python scripts/build-xl-profile.py "Orca Recent.streamDeckProfile"
+python scripts/build-xl-profile.py "Orca Workspace XL.streamDeckProfile"
 ```
+
+On the Controls page, **Needs Me** cycles through approvals and questions in
+arrival order. Hold a Pane key to pin or change a recurring workspace target.
+**Swap Chat** switches between recently viewed native chats. **Review** opens
+a changed-file diff in the current workspace. **HF Workspace** opens the
+separate HF sidebar when it is installed in Orca.
+
+The chat switch requires Orca to expose the exact target to the desktop. A paired
+chat that is missing from the desktop tab inventory cannot be selected by the
+switcher. Pane keys retain the workspace reveal described below.
+
+Build the HF Workspace sidebar with `pnpm hf:build`. Its manifest and source
+live under [hf-panel](hf-panel/README.md). It uses existing Orca session state
+and the HF fleet session store, independently of Stream Deck.
 
 Terminal keys and local native chat keys use Orca's corresponding focus routes.
 A paired native chat key brings its workspace into view. Select the native chat

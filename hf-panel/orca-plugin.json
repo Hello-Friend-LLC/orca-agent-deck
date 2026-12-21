@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 2,
+  "id": "hf-workspace",
+  "name": "HF Workspace",
+  "version": "0.1.0",
+  "description": "HF session memory, todos, and sub-agent status in one Orca sidebar.",
+  "engines": {
+    "orca": ">=1.4.314"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "hf-workspace",
+        "title": "HF Workspace",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "hf.open",
+        "title": "HF Workspace: Open panel",
+        "when": "global"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    }
+  ]
+}
