@@ -68,6 +68,30 @@ it('a key shows the pane pinned to it and its state; free agent panes fill no ke
   expect(d.slotConfig('s2')).toEqual({ paneKey: 'a:1' });
 });
 
+it('reports a bot chat state using its exact handle and host, including a pending question', async () => {
+  const bot = pane('bot:paired', { hostId: 'env:paired', handle: 'chat-id' });
+  const local = pane('bot:local', { handle: 'chat-id' });
+  const snap: Snapshot = {
+    panes: [local, bot],
+    statuses: [
+      { paneKey: local.paneKey, state: 'done', stateStartedAt: 0 },
+      { paneKey: bot.paneKey, state: 'working', stateStartedAt: 0 },
+    ],
+    omittedHostIds: [],
+  };
+  const deck = new DeckController(fake(snap).a, new MappingStore());
+  await deck.refresh([], { force: true });
+  expect(deck.paneStateForHandle('chat-id', 'env:paired')).toBe('working');
+  expect(deck.paneStateForHandle('chat-id', 'local')).toBe('completed');
+  expect(deck.paneStateForHandle('chat-id', 'env:other')).toBeNull();
+
+  snap.statuses = [
+    { paneKey: bot.paneKey, state: 'working', awaiting: 'question', stateStartedAt: 0 },
+  ];
+  await deck.refresh([], { force: true });
+  expect(deck.paneStateForHandle('chat-id', 'env:paired')).toBe('awaiting_reply');
+});
+
 it('fills automatic keys, keeps their positions and uses the normal focus action', async () => {
   const a = pane('a:1');
   const b = pane('b:1', { hostId: 'ssh:remote' });

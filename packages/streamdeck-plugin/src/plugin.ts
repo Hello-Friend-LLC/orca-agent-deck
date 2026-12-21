@@ -256,7 +256,7 @@ streamDeck.actions.registerAction(attentionKey);
 streamDeck.actions.registerAction(new NeedsMeKey(controller));
 streamDeck.actions.registerAction(new ChatSwitchKey(controller, chatHistory));
 streamDeck.actions.registerAction(
-  new RecentBotKey(runtime, cli, (tab) => chatHistory.revealed(tab)),
+  new RecentBotKey(runtime, cli, (tab) => chatHistory.revealed(tab), controller),
 );
 streamDeck.actions.registerAction(new ReviewKey(controller, runtime));
 streamDeck.actions.registerAction(new HfPanelKey(controller, runtime));

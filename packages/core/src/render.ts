@@ -260,9 +260,9 @@ export function renderRecentKey(m: KeyModel): string {
     '<rect y="105" width="144" height="39" fill="#111821"/>',
     `<g fill="#fff"><text x="12" y="29" font-size="15" font-weight="700">${esc(ellipsis(kind.toUpperCase(), 10))}</text>`,
     ...body,
-    `<text x="31" y="131" font-size="18" font-weight="700">${caption}</text></g>`,
+    `<text x="43" y="132" font-size="18" font-weight="700">${caption}</text></g>`,
     agentMark(kind, '#ffffff'),
-    `<circle cx="18" cy="125" r="6" fill="${indicator}"/>`,
+    `<circle cx="23" cy="125" r="11" fill="${indicator}"/>`,
     m.focused
       ? '<rect x="2" y="2" width="140" height="140" fill="none" stroke="#fff" stroke-width="4"/>'
       : '',

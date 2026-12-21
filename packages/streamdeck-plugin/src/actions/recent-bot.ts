@@ -15,8 +15,7 @@ import {
   type RecentBot,
   type RuntimeClient,
 } from '@orca-agent-deck/adapter-runtime';
-import { renderKey, renderRecentKey } from '@orca-agent-deck/core';
-import { appearance } from '../appearance.ts';
+import { envHostId, renderRecentKey, type DeckController } from '@orca-agent-deck/core';
 import { KeyCanvas } from './key-canvas.ts';
 
 @action({ UUID: 'pl.1am.orca-agent-deck.recent-bot' })
@@ -27,14 +26,23 @@ export class RecentBotKey extends SingletonAction {
   private readonly runtime: RuntimeClient;
   private readonly exec: Exec;
   private readonly onFocus: (tab: DesktopTab) => void;
+  private readonly controller: () => Promise<DeckController>;
+  private recent: RecentBot[] = [];
+  private nextRosterRead = 0;
   private refreshInFlight?: Promise<void>;
 
-  constructor(runtime: RuntimeClient, exec: Exec, onFocus: (tab: DesktopTab) => void) {
+  constructor(
+    runtime: RuntimeClient,
+    exec: Exec,
+    onFocus: (tab: DesktopTab) => void,
+    controller: () => Promise<DeckController>,
+  ) {
     super();
     this.runtime = runtime;
     this.exec = exec;
     this.onFocus = onFocus;
-    setInterval(() => void this.refresh(), 15_000);
+    this.controller = controller;
+    setInterval(() => void this.refresh(), 2000);
   }
 
   override async onWillAppear(ev: WillAppearEvent): Promise<void> {
@@ -69,31 +77,43 @@ export class RecentBotKey extends SingletonAction {
 
   private refresh(): Promise<void> {
     if (this.canvas.keys.size === 0) return Promise.resolve();
-    return (this.refreshInFlight ??= readRecentBots(this.exec)
-      .then(async (recent) => {
-        await Promise.all(
-          [...this.canvas.keys].map(async ([id, key]) => {
-            const bot = recent[this.slots.get(id) ?? 0];
-            const label = Array.from(bot?.name ?? '');
-            const image = bot
-              ? renderKey(
-                  {
-                    label: label.length > 22 ? label.slice(0, 21).join('') + '…' : bot.name,
-                    agent: bot.agent,
-                    state: 'idle',
-                    line2: bot.paused ? 'Paused bot' : 'Bot',
-                  },
-                  { size: 144, ...appearance.options() },
-                )
-              : renderRecentKey({ state: 'unmapped', label: '', line2: '' });
-            this.shown.set(id, bot);
-            await this.canvas.draw(id, key, image);
-          }),
-        );
-      })
+    return (this.refreshInFlight ??= this.repaint()
       .catch(() => {})
       .finally(() => {
         this.refreshInFlight = undefined;
       }));
+  }
+
+  private async readRoster(): Promise<void> {
+    if (Date.now() < this.nextRosterRead) return;
+    this.nextRosterRead = Date.now() + 15_000;
+    this.recent = await readRecentBots(this.exec).catch(() => this.recent);
+  }
+
+  private async repaint(): Promise<void> {
+    const [deck] = await Promise.all([this.controller(), this.readRoster()]);
+    await deck.refresh([]);
+    await Promise.all(
+      [...this.canvas.keys].map(async ([id, key]) => {
+        const bot = this.recent[this.slots.get(id) ?? 0];
+        this.shown.set(id, bot);
+        const host = bot && (bot.environment === 'local' ? 'local' : envHostId(bot.environment));
+        const state =
+          bot && host
+            ? (deck.paneStateForHandle(bot.chatId.replace(/^orca_session_id:/, ''), host) ??
+              (bot.paused ? 'idle' : 'offline'))
+            : 'unmapped';
+        await this.canvas.draw(
+          id,
+          key,
+          renderRecentKey({
+            state,
+            label: bot?.name ?? '',
+            line2: '',
+            agent: bot?.agent,
+          }),
+        );
+      }),
+    );
   }
 }

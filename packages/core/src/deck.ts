@@ -458,6 +458,15 @@ export class DeckController {
     return deriveDeckState(this.observe(pane.paneKey, pane, false)).state;
   }
 
+  /** The same state used by Recent keys, looked up by a session's handle on its owning host. */
+  paneStateForHandle(handle: string, hostId: string): DeckState | null {
+    const pane = this.snapshot.panes.find((p) => p.hostId === hostId && p.handle === handle);
+    if (!pane) return null;
+    return deriveDeckState(
+      this.observe(pane.paneKey, pane, this.snapshot.omittedHostIds.includes(hostId)),
+    ).state;
+  }
+
   private indexStatuses(): void {
     this.statusByKey = new Map();
     for (const e of this.snapshot.statuses)
