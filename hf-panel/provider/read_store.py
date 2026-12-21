@@ -43,9 +43,12 @@ def read_store(session_id):
         report_filter = "COALESCE(source, '') LIKE 'report:%'"
         order = "(state='open') DESC, updated_at DESC, todo_id"
         todo_detail = "detail" if "detail" in columns else "NULL AS detail"
+        owner = "COALESCE(NULLIF(agent_chain, ''), 'main')" if "agent_chain" in columns else "'main'"
+        # Sample each owner's most relevant rows before one backlog can use the shared limit.
+        todo_order = f"ROW_NUMBER() OVER (PARTITION BY {owner} ORDER BY {order}), {order}"
         todos = rows(
-            "session_todos", f"todo_id,text,state,actor,tracker_id,{todo_detail}", 60,
-            f"AND NOT ({report_filter})" if "source" in columns else "", order,
+            "session_todos", f"todo_id,text,state,actor,tracker_id,{todo_detail},{owner} AS agent_chain", 60,
+            f"AND NOT ({report_filter})" if "source" in columns else "", todo_order,
         )
         reports = rows(
             "session_reports", "report_id,kind,title,detail,state,actor", 60,

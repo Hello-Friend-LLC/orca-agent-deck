@@ -9,7 +9,8 @@ also stay on a selected session while you work within the same workspace.
 The panel displays the HF work-item ID when the session is linked. Orca reports
 the sub-agent rows. The sidebar treats session content as display text.
 
-**Todos** previews short goals. Expand a row for the original text or evidence.
+**Todos** groups short goals by their main agent or sub-agent owner. Expand a
+group to see its todos, then expand a row for the original text or evidence.
 **Reports** shows observations, finding candidates, and handoffs from the local
 session report store, including sessions without a work item. It also shows
 older worker report rows and their ownership status. Capture an ad hoc report

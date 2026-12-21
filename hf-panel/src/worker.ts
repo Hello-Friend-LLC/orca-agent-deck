@@ -8,7 +8,7 @@ import {
   RuntimeClient,
   selectedChat,
 } from '../../packages/adapter-runtime/src/index.ts';
-import type { Item, Section, Snapshot } from './protocol.ts';
+import type { Item, ItemGroup, Section, Snapshot } from './protocol.ts';
 
 type AgentRow = {
   paneKey: string;
@@ -44,6 +44,7 @@ interface Store {
     text: string;
     state: string;
     actor?: string;
+    agent_chain?: string;
     tracker_id?: string;
     detail?: string;
   }[];
@@ -71,13 +72,41 @@ const SOURCE_MESSAGES: Record<string, string> = {
   unavailable: 'HF session data is temporarily unavailable.',
 };
 
-export function makeSections(store: Store, agent?: AgentRow): Section[] {
-  const todos = [...(store.todos ?? [])].sort(
-    (a, b) => Number(b.state === 'open') - Number(a.state === 'open'),
+function groupTodos(todos: NonNullable<Store['todos']>, names: Map<string, string>): ItemGroup[] {
+  const groups = new Map<string, ItemGroup>();
+  for (const row of todos) {
+    const owner = row.agent_chain || 'main';
+    let group = groups.get(owner);
+    if (!group) {
+      const path = owner.split('/').slice(1);
+      const label =
+        path.map((id) => names.get(id) || `Sub-agent ${id.slice(-8)}`).join(' / ') || 'Main agent';
+      group = { id: owner, label, items: [] };
+      groups.set(owner, group);
+    }
+    group.items.push({
+      id: row.todo_id,
+      title: row.text,
+      detail: [[row.actor, row.tracker_id].filter(Boolean).join(' · '), row.detail]
+        .filter(Boolean)
+        .join('\n'),
+      state: row.state,
+    });
+  }
+  return [...groups.values()].sort(
+    (a, b) =>
+      Number(b.id === 'main') - Number(a.id === 'main') ||
+      a.label.localeCompare(b.label) ||
+      a.id.localeCompare(b.id),
   );
+}
+
+export function makeSections(store: Store, agent?: AgentRow): Section[] {
   const aliases = new Map<string, Item>();
+  const names = new Map<string, string>();
   for (const child of [...(agent?.children ?? []), ...(agent?.subagents ?? [])]) {
     if (!child.id) continue;
+    if (child.name) names.set(child.id, child.name);
     aliases.set(child.id, {
       id: child.id,
       title: child.name || child.agentType || 'Sub-agent',
@@ -104,14 +133,7 @@ export function makeSections(store: Store, agent?: AgentRow): Section[] {
       id: 'todos',
       label: 'Todos',
       empty: 'No session todos to display.',
-      items: todos.map((row) => ({
-        id: row.todo_id,
-        title: row.text,
-        detail: [[row.actor, row.tracker_id].filter(Boolean).join(' · '), row.detail]
-          .filter(Boolean)
-          .join('\n'),
-        state: row.state,
-      })),
+      groups: groupTodos(store.todos ?? [], names),
     },
     {
       id: 'reports',

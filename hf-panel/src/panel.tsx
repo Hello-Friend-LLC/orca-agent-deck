@@ -18,7 +18,7 @@ import {
   set,
 } from 'orca';
 import type { PanelContext } from 'orca';
-import type { Item, Snapshot } from './protocol.ts';
+import type { Item, Section, Snapshot } from './protocol.ts';
 
 const data = atom<Snapshot | null>(null);
 const busy = atom(false);
@@ -101,6 +101,47 @@ function Entry({ row, compact }: { row: Item; compact: boolean }) {
   );
 }
 
+function SectionRows({ section }: { section: Section }) {
+  const { groups, items } = section;
+  if (groups?.length) {
+    return (
+      <Stack gap="xs">
+        {groups.map((group) => {
+          const open = group.items.filter((row) => row.state === 'open').length;
+          return (
+            <Collapsible
+              key={encodeURIComponent(group.id)}
+              title={group.label}
+              description={`${open} open · ${group.items.length} shown`}
+              defaultOpen={groups.length === 1}
+            >
+              <Stack gap="xs">
+                {group.items.map((row) => (
+                  <Entry key={row.id} row={row} compact />
+                ))}
+              </Stack>
+            </Collapsible>
+          );
+        })}
+      </Stack>
+    );
+  }
+  if (items?.length) {
+    return (
+      <Stack gap="sm">
+        {items.map((row) => (
+          <Entry key={row.id} row={row} compact={section.id === 'reports'} />
+        ))}
+      </Stack>
+    );
+  }
+  return (
+    <Text size="sm" muted>
+      {section.empty}
+    </Text>
+  );
+}
+
 export default function HfWorkspace() {
   const result = read(data);
   const loading = read(busy);
@@ -153,21 +194,7 @@ export default function HfWorkspace() {
           >
             {result.sections.map((section) => (
               <Tab key={section.id} value={section.id} label={section.label}>
-                <Stack gap="sm">
-                  {section.items.length > 0 ? (
-                    section.items.map((row) => (
-                      <Entry
-                        key={row.id}
-                        row={row}
-                        compact={section.id === 'todos' || section.id === 'reports'}
-                      />
-                    ))
-                  ) : (
-                    <Text size="sm" muted>
-                      {section.empty}
-                    </Text>
-                  )}
-                </Stack>
+                <SectionRows key={result.selected || undefined} section={section} />
               </Tab>
             ))}
           </Tabs>

@@ -16,13 +16,24 @@ export const sample: Snapshot = {
       id: 'todos',
       label: 'Todos',
       empty: '',
-      items: [
-        { id: 'todo-1', title: 'Verify the build', state: 'open' },
+      groups: [
         {
-          id: 'todo-2',
-          title: 'Confirm the release reached origin. ' + 'Deployment history. '.repeat(6),
-          detail: 'Check run 42',
-          state: 'open',
+          id: 'main',
+          label: 'Main agent',
+          items: [
+            { id: 'todo-1', title: 'Verify the build', state: 'open' },
+            {
+              id: 'todo-2',
+              title: 'Confirm the release reached origin. ' + 'Deployment history. '.repeat(6),
+              detail: 'Check run 42',
+              state: 'open',
+            },
+          ],
+        },
+        {
+          id: 'main/agent-1',
+          label: 'Reviewer',
+          items: [{ id: 'todo-3', title: 'Review the diff', state: 'open' }],
         },
       ],
     },

@@ -35,6 +35,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(actual["state"], "ok")
             self.assertEqual([row["mem_id"] for row in actual["memory"]], ["M1"])
             self.assertEqual([row["todo_id"] for row in actual["todos"]], ["T1"])
+            self.assertEqual(actual["todos"][0]["agent_chain"], "main")
             self.assertEqual(actual["reports"], [])
             self.assertEqual(read_store("missing")["state"], "not-found")
 
@@ -67,6 +68,24 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(actual["reports"][1]["title"], "Address the report")
             self.assertEqual(actual["reports"][1]["state"], "needs owner")
             self.assertEqual(len(actual["reports"]), 61)
+
+    def test_large_main_backlog_keeps_other_owners_visible(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"HF_SESSION_SENTINEL_HOME": folder}):
+            with closing(sqlite3.connect(Path(folder) / "sentinel.db")) as con, con:
+                con.executescript("""
+                    CREATE TABLE session_todos (session_id,todo_id,text,state,actor,tracker_id,updated_at,agent_chain);
+                    INSERT INTO session_todos VALUES
+                     ('selected','closed','Reviewed','done','child',NULL,99,'main/child'),
+                     ('selected','assigned','Review this','open','main',NULL,1,'main/child');
+                """)
+                con.executemany(
+                    "INSERT INTO session_todos VALUES ('selected',?,'Main work','open','main',NULL,?,NULL)",
+                    [(f"T{i}", i + 20) for i in range(65)],
+                )
+            rows = read_store("selected")["todos"]
+            self.assertEqual(len(rows), 60)
+            self.assertEqual([row["todo_id"] for row in rows if row["agent_chain"] == "main/child"],
+                             ["assigned", "closed"])
 
     def test_resolver_passes_exact_parameters_and_only_runs_on_known_hosts(self):
         def query(statement, params, **kwargs):

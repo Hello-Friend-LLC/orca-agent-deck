@@ -20,3 +20,39 @@ test('same sub-agent identity is shown only once', () => {
   const output = main.makeSections({ state: 'ok' }, { children: [agent], subagents: [agent] });
   assert.equal(output.find((section) => section.id === 'agents').items.length, 1);
 });
+
+test('todos follow the current owner chain, including nested and finished sub-agents', () => {
+  const output = main.makeSections(
+    {
+      state: 'ok',
+      todos: [
+        {
+          todo_id: 'moved',
+          text: 'Review',
+          actor: 'main',
+          agent_chain: 'main/reviewer',
+          state: 'open',
+        },
+        { todo_id: 'old', text: 'Keep going', actor: 'hook:plan_mirror', state: 'open' },
+        {
+          todo_id: 'nested',
+          text: 'Check the logs',
+          actor: 'reviewer',
+          agent_chain: 'main/reviewer/agent-12345678',
+          state: 'done',
+        },
+      ],
+    },
+    { children: [{ id: 'reviewer', name: 'Reviewer' }] },
+  );
+  assert.deepEqual(
+    output
+      .find((section) => section.id === 'todos')
+      .groups.map((group) => [group.label, group.items.map((item) => item.id)]),
+    [
+      ['Main agent', ['old']],
+      ['Reviewer', ['moved']],
+      ['Reviewer / Sub-agent 12345678', ['nested']],
+    ],
+  );
+});

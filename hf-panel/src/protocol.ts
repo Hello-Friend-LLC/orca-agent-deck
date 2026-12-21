@@ -12,12 +12,20 @@ export interface Item {
   state?: string;
 }
 
-export interface Section {
+export interface ItemGroup {
   id: string;
   label: string;
   items: Item[];
+}
+
+interface SectionLabels {
+  id: string;
+  label: string;
   empty: string;
 }
+
+export type Section = SectionLabels &
+  ({ items: Item[]; groups?: never } | { groups: ItemGroup[]; items?: never });
 
 export interface Snapshot {
   workspace: string;

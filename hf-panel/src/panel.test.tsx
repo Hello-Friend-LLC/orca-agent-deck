@@ -9,12 +9,18 @@ test('shows a useful session without a Stream Deck connection', async () => {
     assert.ok(view.find({ text: 'Build tools' }));
     assert.ok(view.find({ text: 'Live HF session store' }));
     await view.select({ label: 'HF Workspace sections' }, 'todos');
+    assert.ok(view.find({ label: 'Main agent' }));
+    assert.ok(view.find({ label: 'Reviewer' }));
+    assert.ok(!view.find({ text: 'Verify the build' }));
+    await view.toggle({ label: 'Main agent' });
     assert.ok(view.find({ text: 'Verify the build' }));
     const releaseGoal = { label: /^Confirm the release reached origin\..*…$/ };
     assert.ok(view.find(releaseGoal));
     assert.ok(!view.find({ text: 'Check run 42' }));
     await view.toggle(releaseGoal);
     assert.ok(view.find({ text: 'Check run 42' }));
+    await view.toggle({ label: 'Reviewer' });
+    assert.ok(view.find({ text: 'Review the diff' }));
     await view.select({ label: 'HF Workspace sections' }, 'reports');
     assert.ok(view.find({ label: 'Unexpected shutdown' }));
     assert.ok(!view.find({ text: 'See the captured run log' }));
