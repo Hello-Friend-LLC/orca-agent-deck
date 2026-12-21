@@ -31,6 +31,7 @@ export const FIELDS: Record<FilterTab, { value: Field; label: string }[]> = {
   ],
   memory: [
     { value: 'title', label: 'Key or note' },
+    { value: 'state', label: 'Status' },
     { value: 'owner', label: 'Owner' },
     { value: 'detail', label: 'Details' },
   ],
@@ -52,6 +53,15 @@ export const DEFAULT_AGENT_CONDITIONS: Conditions = [
   [{ field: 'activity', operator: 'is', value: 'active' }],
 ];
 export const NO_CONDITIONS: Conditions = [];
+const HIDE_DONE: Conditions = [[{ field: 'state', operator: 'isNot', value: 'done' }]];
+
+export function defaultConditions(section: FilterTab): Conditions {
+  return section === 'agents' ? DEFAULT_AGENT_CONDITIONS : HIDE_DONE;
+}
+
+export function sameConditions(a: Conditions, b: Conditions): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 const activeStates = new Set([
   'active',

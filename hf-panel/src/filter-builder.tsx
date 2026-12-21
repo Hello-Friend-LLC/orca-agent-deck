@@ -1,11 +1,11 @@
 import { Box, Button, Collapsible, IconButton, Input, Row, Select, Stack, Text } from 'orca';
 import {
-  DEFAULT_AGENT_CONDITIONS,
   FIELDS,
   MAX_CONDITIONS,
   MAX_VALUE_LENGTH,
-  NO_CONDITIONS,
   OPERATORS,
+  defaultConditions,
+  sameConditions,
 } from './filters.ts';
 import type { Condition, Conditions, Field, FilterTab, Operator } from './filters.ts';
 import type { OwnerOption } from './protocol.ts';
@@ -34,6 +34,11 @@ function choices(section: FilterTab, field: Field, owners: OwnerOption[]) {
   if (field === 'owner') return owners;
   if (field === 'state' && section === 'todos') return todoStates;
   if (field === 'state' && section === 'reports') return reportStates;
+  if (field === 'state' && section === 'memory')
+    return [
+      { value: 'active', label: 'Active' },
+      { value: 'done', label: 'Done' },
+    ];
 }
 
 const equality = OPERATORS.filter(({ value }) => value === 'is' || value === 'isNot');
@@ -66,12 +71,12 @@ export function FilterBuilder({
 }: Props) {
   const fields = FIELDS[section];
   const count = applied.flat().length;
-  const activeOnly =
-    section === 'agents' && JSON.stringify(applied) === JSON.stringify(DEFAULT_AGENT_CONDITIONS);
+  const initial = defaultConditions(section);
+  const isDefault = sameConditions(applied, initial);
+  const defaultLabel = section === 'agents' ? 'Active only' : 'Done hidden';
   const room = draft.flat().length < MAX_CONDITIONS;
-  const changed = JSON.stringify(draft) !== JSON.stringify(applied);
-  const initial = section === 'agents' ? DEFAULT_AGENT_CONDITIONS : NO_CONDITIONS;
-  const canReset = changed || JSON.stringify(applied) !== JSON.stringify(initial);
+  const changed = !sameConditions(draft, applied);
+  const canReset = changed || !isDefault;
   const update = (gi: number, ci: number, rule: Condition) =>
     onDraft(
       draft.map((group, g) => (g === gi ? group.map((row, c) => (c === ci ? rule : row)) : group)),
@@ -92,7 +97,7 @@ export function FilterBuilder({
   return (
     <Collapsible
       title="Filters"
-      description={activeOnly ? 'Active only' : count ? `${count} applied` : undefined}
+      description={isDefault ? defaultLabel : count ? `${count} applied` : undefined}
     >
       <Stack gap="sm">
         {draft.map((group, gi) => (

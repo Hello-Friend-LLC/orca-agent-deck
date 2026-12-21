@@ -21,10 +21,11 @@ when it warrants a durable record across sessions.
 
 Use **Filters** to add conditions and apply them to the selected tab. Conditions
 within a group must all match. Add an OR group to match a different set of
-conditions. Record filters search the selected session before the display
-limit. Sub-agents starts with **Activity is Active**. Remove that condition
-and apply to include finished agents, or change the value to **Inactive** to
-show only their history. **Reset** restores the selected tab's defaults.
+conditions. Applied filters are saved by tab on the desktop, including a filter
+you clear. Record filters search the selected session before the display
+limit. Todos, Reports, and Memory start with **Status is not Done**. An owner
+group appears when it has matching records. Sub-agents starts with
+**Activity is Active**. **Reset** restores the selected tab's defaults.
 
 The worker uses Python 3 and the existing HF automation checkout to link an
 Orca session to its sentinel records. A local provider ID can resolve directly

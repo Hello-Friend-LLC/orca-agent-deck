@@ -129,6 +129,23 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(result["state"], "ok")
             self.assertEqual(result["todos"], [])
 
+    def test_done_filter_leaves_no_todo_for_a_completed_owner(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"HF_SESSION_SENTINEL_HOME": folder}):
+            with closing(sqlite3.connect(Path(folder) / "sentinel.db")) as con, con:
+                con.executescript("""
+                    CREATE TABLE session_todos (session_id,todo_id,text,state,actor,tracker_id,updated_at,agent_chain);
+                    INSERT INTO session_todos VALUES
+                      ('selected','open','Current work','open','main',NULL,1,'main'),
+                      ('selected','finished','Previous work','done','finished',NULL,2,'main/finished');
+                    CREATE TABLE session_mems (session_id,mem_id,mem_key,text,state,updated_at,agent_chain);
+                    INSERT INTO session_mems VALUES ('selected','M1','context','Keep','active',1,'main/finished');
+                """)
+            groups = [[{"field": "state", "operator": "isNot", "value": "done"}]]
+            todos = read_store("selected", {"section": "todos", "groups": groups})["todos"]
+            self.assertEqual([row["owner"] for row in todos], ["main"])
+            memory = read_store("selected", {"section": "memory", "groups": groups})["memory"]
+            self.assertEqual([row["id"] for row in memory], ["M1"])
+
     def test_resolver_passes_exact_parameters_and_rejects_unknown_hosts(self):
         def query(statement, params, **kwargs):
             self.assertIn("{chat:String}", statement)

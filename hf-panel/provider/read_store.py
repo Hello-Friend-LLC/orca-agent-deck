@@ -11,7 +11,7 @@ import sys
 FIELDS = {
     "todos": {"title", "state", "owner", "detail"},
     "reports": {"title", "state", "kind", "owner", "detail"},
-    "memory": {"title", "owner", "detail"},
+    "memory": {"title", "state", "owner", "detail"},
 }
 OPERATORS = {
     "contains": "instr(fold({field}), ?) > 0",
@@ -122,7 +122,7 @@ def read_store(session_id, query=None):
         if "session_mems" in tables:
             memory_sources.append(
                 "SELECT mem_id AS id,COALESCE(NULLIF(mem_key,''),text) AS title,"
-                "CASE WHEN COALESCE(mem_key,'')!='' THEN text END AS detail,"
+                "CASE WHEN COALESCE(mem_key,'')!='' THEN text END AS detail,state,"
                 f"{owner(columns('session_mems'))} AS owner,updated_at FROM session_mems "
                 "WHERE session_id=? AND state='active'"
             )
