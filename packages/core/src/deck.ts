@@ -803,6 +803,8 @@ export class DeckController {
     );
   }
 
+  onFocus?: (pane: PaneInfo) => void;
+
   private async focus(pane: PaneInfo | undefined): Promise<PressResult> {
     if (!pane) return 'failed';
     // Highlight the key while the switch runs, so a refresh meanwhile does not drop it.
@@ -833,6 +835,7 @@ export class DeckController {
       this.pressedKey = before.key;
       this.pressedHost = before.host;
     }
+    if (r.ok) this.onFocus?.(pane);
     return r.ok ? 'focused' : 'failed';
   }
 

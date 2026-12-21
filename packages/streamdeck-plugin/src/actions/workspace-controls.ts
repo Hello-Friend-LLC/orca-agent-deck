@@ -1,31 +1,35 @@
 import { action } from '@elgato/streamdeck';
 import { attentionInfo, type DeckController, type InfoModel } from '@orca-agent-deck/core';
 import {
-  focusChat,
+  focusTab,
   openPluginPanel,
   openReview,
-  selectedChat,
-  type ChatRef,
+  selectedTab,
+  type DesktopTab,
+  type DesktopTabs,
   type RuntimeClient,
 } from '@orca-agent-deck/adapter-runtime';
 import { InfoKey } from './info-key.ts';
 
-const sameChat = (a: ChatRef | undefined, b: ChatRef) =>
-  a?.hostId === b.hostId && a.workspaceKey === b.workspaceKey && a.sessionId === b.sessionId;
+const sameTab = (a: DesktopTab | undefined, b: DesktopTab) =>
+  a?.hostId === b.hostId && a.workspaceKey === b.workspaceKey && a.tabId === b.tabId;
 
 export class ChatHistory {
-  private recent: ChatRef[] = [];
+  private recent: DesktopTab[] = [];
   private reading: Promise<void> | undefined;
   private switching = false;
+  private lastReveal: DesktopTab | undefined;
 
   private readonly runtime: Pick<RuntimeClient, 'call'>;
-  constructor(runtime: Pick<RuntimeClient, 'call'>) {
+  private readonly pairedTabs?: DesktopTabs;
+  constructor(runtime: Pick<RuntimeClient, 'call'>, pairedTabs?: DesktopTabs) {
     this.runtime = runtime;
+    this.pairedTabs = pairedTabs;
   }
 
   observe(): Promise<void> {
     if (this.switching) return Promise.resolve();
-    return (this.reading ??= selectedChat(this.runtime)
+    return (this.reading ??= selectedTab(this.runtime, this.pairedTabs, this.lastReveal)
       .then((chat) => {
         if (chat) this.remember(chat);
       })
@@ -35,11 +39,16 @@ export class ChatHistory {
       }));
   }
 
-  private remember(chat: ChatRef): void {
-    this.recent = [chat, ...this.recent.filter((seen) => !sameChat(seen, chat))].slice(0, 2);
+  revealed(tab: DesktopTab): void {
+    this.lastReveal = tab;
+    this.remember(tab);
   }
 
-  get previous(): ChatRef | undefined {
+  private remember(chat: DesktopTab): void {
+    this.recent = [chat, ...this.recent.filter((seen) => !sameTab(seen, chat))].slice(0, 2);
+  }
+
+  get previous(): DesktopTab | undefined {
     return this.recent[1];
   }
 
@@ -48,11 +57,13 @@ export class ChatHistory {
     this.switching = true;
     try {
       await this.reading;
-      const current = await selectedChat(this.runtime).catch(() => null);
+      const current = await selectedTab(this.runtime, this.pairedTabs, this.lastReveal).catch(
+        () => null,
+      );
       if (current) this.remember(current);
       const next = current ? this.previous : this.recent[0];
-      if (!next || !(await focusChat(this.runtime, next))) return false;
-      this.remember(next);
+      if (!next || !(await focusTab(this.runtime, next))) return false;
+      this.revealed(next);
       return true;
     } catch {
       return false;
@@ -88,8 +99,8 @@ export class ChatSwitchKey extends InfoKey {
     return {
       tone: 'idle',
       value: 'Swap',
-      caption: caption ?? 'Open two chats',
-      heading: 'CHAT',
+      caption: caption ?? 'Open two tabs',
+      heading: 'TABS',
       glyph: 'idle',
     };
   }

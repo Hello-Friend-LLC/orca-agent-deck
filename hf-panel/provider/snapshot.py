@@ -35,9 +35,12 @@ def lookup(orca_id, pane, workspace, provider_id, query):
         WHERE event='hf.orca_session' AND ts > now() - INTERVAL 30 DAY
           AND (({provider:String} != '' AND session_id={provider:String})
             OR ({chat:String} != '' AND attrs['orca_session_id']={chat:String})
-            OR ({chat:String}='' AND {pane:String} != '' AND {workspace:String} != ''
-                AND attrs['pane_key']={pane:String} AND attrs['worktree_id']={workspace:String}))
-        ORDER BY (session_id={provider:String}) DESC, ts DESC
+            OR ({pane:String} != '' AND {workspace:String} != ''
+                AND attrs['pane_key']={pane:String} AND attrs['worktree_id']={workspace:String}
+                AND ({chat:String}='' OR attrs['orca_session_id']=''
+                     OR attrs['orca_session_id']={chat:String})))
+        ORDER BY (session_id={provider:String}) DESC,
+                 (attrs['orca_session_id']={chat:String} AND {chat:String}!='') DESC, ts DESC
     """
     result = query(sql, {"chat": orca_id, "pane": pane, "workspace": workspace,
                          "provider": provider_id}, limit=1, timeout=4)

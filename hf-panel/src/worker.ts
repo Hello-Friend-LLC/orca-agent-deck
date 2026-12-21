@@ -6,7 +6,11 @@ import {
   activeWorkspace,
   openPluginPanel,
   RuntimeClient,
-  selectedChat,
+  listPairedTabs,
+  makeRuntimeExec,
+  paneTab,
+  runtimeEnvironment,
+  selectedTab,
 } from '../../packages/adapter-runtime/src/index.ts';
 import type { Item, ItemGroup, Section, Snapshot } from './protocol.ts';
 import { activityOf, DEFAULT_AGENT_CONDITIONS, matchesConditions } from './filters.ts';
@@ -15,6 +19,7 @@ import type { Conditions, RecordTab } from './filters.ts';
 type AgentRow = {
   paneKey: string;
   orcaSessionId?: string;
+  providerSessionId?: string;
   agentType?: string;
   state?: string;
   conversationName?: string;
@@ -200,6 +205,7 @@ const empty = (workspace: string, source: string): Snapshot => ({
 export default function activate(orca: OrcaWorkerApi) {
   const runtime = new RuntimeClient();
   const cli = makeExec();
+  const pairedExec = makeRuntimeExec({ client: runtime, fallback: cli });
   orca.commands.register('hf.open', async () => {
     await openPluginPanel(runtime, 'hf-workspace', ['local.hf-workspace']);
   });
@@ -210,9 +216,7 @@ export default function activate(orca: OrcaWorkerApi) {
     const workspace = await activeWorkspace(runtime).catch(() => null);
     const worktreeId = workspace?.workspaceKey ?? context.workspaceId;
     if (!worktreeId) return empty(context.displayName, 'Select a workspace in Orca.');
-    const env = workspace?.hostId.startsWith('runtime:')
-      ? decodeURIComponent(workspace.hostId.slice('runtime:'.length))
-      : null;
+    const env = workspace ? runtimeEnvironment(workspace.hostId) : undefined;
     const snapshot = env
       ? await cli(['worktree', 'ps', '--environment', env, '--json'])
           .then((out) => (JSON.parse(out) as { result?: { worktrees: Worktree[] } }).result)
@@ -226,20 +230,44 @@ export default function activate(orca: OrcaWorkerApi) {
         label,
         snapshot ? 'No Orca agents in this workspace.' : 'Orca session data is unavailable.',
       );
-    const chat = await selectedChat(runtime).catch(() => null);
+    const tab = input?.selected
+      ? null
+      : await selectedTab(runtime, (ref) => listPairedTabs(pairedExec, ref)).catch(() => null);
+    const matchingRows = rows.filter((item) => {
+      if (tab?.workspaceKey !== worktreeId || tab.hostId !== workspace?.hostId) return false;
+      const pane = paneTab(item.paneKey);
+      return (
+        (tab.sessionId && tab.sessionId === item.orcaSessionId) ||
+        (pane?.tabId === tab.tabId && (!tab.leafId || pane.leafId === tab.leafId))
+      );
+    });
     const row =
       rows.find((item) => item.paneKey === input?.selected) ??
-      rows.find(
-        (item) =>
-          chat && item.paneKey.startsWith('structured-agent-session-' + chat.sessionId + ':'),
-      ) ??
-      rows[0]!;
+      (matchingRows.length === 1 ? matchingRows[0] : undefined);
+    const sessions = rows.slice(0, 80).map((item) => ({
+      key: item.paneKey,
+      title:
+        item.conversationName || item.displayName || item.taskTitle || item.agentType || 'Agent',
+      agent: item.agentType ?? 'agent',
+      state: item.state ?? 'unknown',
+    }));
+    if (!row) {
+      return {
+        ...empty(
+          label,
+          tab
+            ? 'No HF agent is associated with this tab.'
+            : 'Select an agent session to view its HF records.',
+        ),
+        sessions,
+      };
+    }
     const agents = await orca.host
-      .call('agents.list', { workspaceId: context.workspaceId })
+      .call('agents.list', { workspaceId: worktreeId })
       .catch(() => null);
     const providerId =
-      agents?.agents.find((agent) => agent.terminalId === row.paneKey)?.sessionId ??
-      (rows.length === 1 && agents?.agents.length === 1 ? agents.agents[0]?.sessionId : undefined);
+      row.providerSessionId ??
+      agents?.agents.find((agent) => agent.terminalId === row.paneKey)?.sessionId;
     const store = await readStore(
       {
         providerId,
@@ -254,13 +282,7 @@ export default function activate(orca: OrcaWorkerApi) {
     return {
       workspace: label,
       selected: row.paneKey,
-      sessions: rows.slice(0, 80).map((item) => ({
-        key: item.paneKey,
-        title:
-          item.conversationName || item.displayName || item.taskTitle || item.agentType || 'Agent',
-        agent: item.agentType ?? 'agent',
-        state: item.state ?? 'unknown',
-      })),
+      sessions,
       source: SOURCE_MESSAGES[store.state] ?? SOURCE_MESSAGES.unavailable!,
       sections: makeSections(
         store,

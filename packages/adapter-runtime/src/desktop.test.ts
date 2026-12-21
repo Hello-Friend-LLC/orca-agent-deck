@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RuntimeClient } from './client.ts';
-import { focusChat, openReview, selectedChat } from './desktop.ts';
+import { focusTab, listPairedTabs, openReview, selectedTab } from './desktop.ts';
 
 const workspace = { hostId: 'runtime:lab', workspaceKey: 'ws1' };
 const agentTab = { id: 'tab-a', type: 'agent-session', sessionId: 'chat-a', title: 'Chat A' };
-const chat = { ...workspace, sessionId: agentTab.sessionId, title: agentTab.title };
+const chat = {
+  ...workspace,
+  tabId: agentTab.id,
+  sessionId: agentTab.sessionId,
+  title: agentTab.title,
+};
+const terminal = { ...workspace, tabId: 'term-b', title: 'Terminal B' };
 
 describe('Orca workspace controls', () => {
   it('reads the exact selected chat from the foreground workspace', async () => {
@@ -14,27 +20,95 @@ describe('Orca workspace controls', () => {
         windows: [{ kind: 'main', focused: true, view: { activeWorkspace: workspace } }],
       })
       .mockResolvedValueOnce({ activeTabId: 'tab-a', tabs: [agentTab] });
-    expect(await selectedChat({ call } as Pick<RuntimeClient, 'call'>)).toEqual(chat);
+    expect(await selectedTab({ call } as Pick<RuntimeClient, 'call'>)).toEqual(chat);
     expect(call).toHaveBeenLastCalledWith('session.tabs.list', { worktree: 'id:ws1' });
   });
 
-  it('only accepts a paired switch when the desktop confirms the exact chat', async () => {
+  it('reveals the exact paired bot tab or terminal and checks the renderer receipt', async () => {
+    const call = vi.fn().mockResolvedValue({ reveal: { navigated: true } });
+    expect(await focusTab({ call }, chat)).toBe(true);
+    expect(call).toHaveBeenLastCalledWith('terminal.reveal', {
+      worktreeId: 'ws1',
+      tabId: chat.tabId,
+      leafId: null,
+      executionHostId: workspace.hostId,
+    });
+    expect(await focusTab({ call }, { ...terminal, leafId: 'leaf-b' })).toBe(true);
+    expect(call).toHaveBeenLastCalledWith('terminal.reveal', {
+      worktreeId: 'ws1',
+      tabId: terminal.tabId,
+      leafId: 'leaf-b',
+      executionHostId: workspace.hostId,
+    });
+    call.mockResolvedValue({ reveal: { navigated: false } });
+    expect(await focusTab({ call }, chat)).toBe(false);
+  });
+
+  it('uses the renderer selection for terminal tabs', async () => {
     const call = vi
       .fn()
-      .mockResolvedValueOnce({ tabs: [agentTab] })
-      .mockResolvedValueOnce({})
       .mockResolvedValueOnce({ windows: [{ kind: 'main', view: { activeWorkspace: workspace } }] })
-      .mockResolvedValueOnce({ activeTabId: 'tab-a', tabs: [agentTab] });
-    expect(await focusChat({ call } as Pick<RuntimeClient, 'call'>, chat)).toBe(true);
-    expect(call).toHaveBeenNthCalledWith(2, 'session.tabs.activate', {
-      worktree: 'id:ws1',
-      tabId: 'tab-a',
-      navigation: 'host',
-      intent: 'user',
-    });
-    call.mockReset().mockResolvedValueOnce({ tabs: [] });
-    expect(await focusChat({ call } as Pick<RuntimeClient, 'call'>, chat)).toBe(false);
-    expect(call).toHaveBeenCalledTimes(1);
+      .mockResolvedValueOnce({
+        tabs: [
+          agentTab,
+          { id: terminal.tabId, title: terminal.title, type: 'terminal', activeLeafId: 'leaf-b' },
+        ],
+        activeTabId: terminal.tabId,
+      });
+    expect(await selectedTab({ call })).toMatchObject({ ...terminal, leafId: 'leaf-b' });
+  });
+
+  it('does not guess a paired selection among multiple candidates', async () => {
+    const call = vi
+      .fn()
+      .mockImplementation(async (method: string) =>
+        method === 'window.list'
+          ? { windows: [{ kind: 'main', view: { activeWorkspace: workspace } }] }
+          : { tabs: [] },
+      );
+    expect(await selectedTab({ call }, async () => [chat, terminal])).toBeNull();
+    expect(await selectedTab({ call }, async () => [chat])).toEqual(chat);
+    expect(await selectedTab({ call }, async () => [chat, terminal], terminal)).toEqual(terminal);
+  });
+
+  it('discovers native bot and terminal tabs by their host-scoped pane addresses', async () => {
+    const cli = vi.fn(async ([family]: string[]) =>
+      JSON.stringify({
+        result:
+          family === 'agent'
+            ? {
+                agents: [
+                  {
+                    kind: 'chat',
+                    orcaSessionId: 'chat-a',
+                    paneKey: 'tab-a:leaf-a',
+                    worktreeId: 'ws1',
+                    title: 'Chat A',
+                  },
+                ],
+              }
+            : {
+                terminals: [
+                  {
+                    tabId: 'term-b',
+                    leafId: 'l1',
+                    connected: true,
+                    worktreeId: 'ws1',
+                    title: 'Terminal B',
+                  },
+                  {
+                    tabId: 'term-b',
+                    leafId: 'l2',
+                    connected: true,
+                    worktreeId: 'ws1',
+                    title: 'Terminal B',
+                  },
+                  { tabId: 'elsewhere', leafId: 'l3', connected: true, worktreeId: 'ws2' },
+                ],
+              },
+      }),
+    );
+    expect(await listPairedTabs(cli, workspace)).toEqual([{ ...chat, leafId: 'leaf-a' }, terminal]);
   });
 
   it('opens a real diff without changing the working tree', async () => {

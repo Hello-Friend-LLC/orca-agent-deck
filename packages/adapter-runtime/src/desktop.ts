@@ -1,3 +1,4 @@
+import type { Exec } from '@orca-agent-deck/adapter-cli';
 import type { RuntimeClient } from './client.ts';
 
 type Runtime = Pick<RuntimeClient, 'call'>;
@@ -11,11 +12,26 @@ interface TabRow {
   type: string;
   sessionId?: string;
   title?: string;
+  activeLeafId?: string;
 }
 
-export interface ChatRef extends WorkspaceRef {
-  sessionId: string;
+export interface DesktopTab extends WorkspaceRef {
+  tabId: string;
+  leafId?: string;
+  sessionId?: string;
   title: string;
+}
+
+export type DesktopTabs = (workspace: WorkspaceRef) => Promise<DesktopTab[]>;
+
+export const runtimeEnvironment = (hostId: string): string | undefined =>
+  hostId.startsWith('runtime:') ? decodeURIComponent(hostId.slice('runtime:'.length)) : undefined;
+
+export function paneTab(paneKey: string): { tabId: string; leafId: string } | null {
+  const divider = paneKey.lastIndexOf(':');
+  return divider > 0 && divider < paneKey.length - 1
+    ? { tabId: paneKey.slice(0, divider), leafId: paneKey.slice(divider + 1) }
+    : null;
 }
 
 interface Tabs {
@@ -41,48 +57,111 @@ export async function activeWorkspace(runtime: Runtime): Promise<WorkspaceRef | 
   );
 }
 
-export async function selectedChat(runtime: Runtime): Promise<ChatRef | null> {
+export async function selectedTab(
+  runtime: Runtime,
+  pairedTabs?: DesktopTabs,
+  lastReveal?: DesktopTab,
+): Promise<DesktopTab | null> {
   const workspace = await activeWorkspace(runtime);
   if (!workspace) return null;
-  const tabs = await runtime.call<Tabs>('session.tabs.list', {
-    worktree: workspaceSelector(workspace),
-  });
-  const tab = tabs.tabs.find((row) => row.id === tabs.activeTabId && row.type === 'agent-session');
-  return tab?.sessionId
-    ? { ...workspace, sessionId: tab.sessionId, title: tab.title ?? 'Chat' }
-    : null;
+  const { tabs, activeTabId } = await runtime
+    .call<Tabs>('session.tabs.list', { worktree: workspaceSelector(workspace) })
+    .catch(() => ({ tabs: [], activeTabId: undefined }));
+  const tab = tabs.find((row) => row.id === activeTabId);
+  if (tab) {
+    if (!tab.sessionId && tab.type !== 'terminal') return null;
+    return {
+      ...workspace,
+      tabId: tab.id,
+      leafId: tab.activeLeafId,
+      sessionId: tab.sessionId,
+      title: tab.title || (tab.sessionId ? 'Chat' : 'Terminal'),
+    };
+  }
+  if (!runtimeEnvironment(workspace.hostId) || !pairedTabs) return null;
+  const candidates = await pairedTabs(workspace);
+  if (
+    lastReveal?.hostId === workspace.hostId &&
+    lastReveal.workspaceKey === workspace.workspaceKey
+  ) {
+    const revealed = candidates.find((candidate) => candidate.tabId === lastReveal.tabId);
+    if (revealed) return { ...revealed, leafId: lastReveal.leafId ?? revealed.leafId };
+  }
+  // Paired layouts can omit the active tab on this Orca build. A single candidate is unambiguous.
+  return candidates.length === 1 ? candidates[0]! : null;
 }
 
-export async function focusChat(runtime: Runtime, chat: ChatRef): Promise<boolean> {
-  if (chat.hostId === 'local') {
+interface PairedAgent {
+  kind: string;
+  orcaSessionId?: string;
+  paneKey?: string;
+  worktreeId: string;
+  title?: string;
+}
+
+interface PairedTerminal {
+  tabId: string;
+  leafId: string;
+  worktreeId: string;
+  title?: string;
+  connected: boolean;
+  orphaned?: boolean;
+}
+
+export async function listPairedTabs(exec: Exec, workspace: WorkspaceRef): Promise<DesktopTab[]> {
+  const environment = runtimeEnvironment(workspace.hostId);
+  if (!environment) return [];
+  const args = ['--worktree', workspaceSelector(workspace), '--environment', environment, '--json'];
+  const [agents, terminals] = await Promise.all([
+    exec(['agent', 'list', ...args])
+      .then((out) => (JSON.parse(out) as { result?: { agents: PairedAgent[] } }).result?.agents)
+      .catch(() => undefined),
+    exec(['terminal', 'list', ...args])
+      .then(
+        (out) =>
+          (JSON.parse(out) as { result?: { terminals: PairedTerminal[] } }).result?.terminals,
+      )
+      .catch(() => undefined),
+  ]);
+  const tabs = new Map<string, DesktopTab>();
+  for (const row of agents ?? []) {
+    if (row.kind !== 'chat' || row.worktreeId !== workspace.workspaceKey || !row.paneKey) continue;
+    const pane = paneTab(row.paneKey);
+    if (pane)
+      tabs.set(pane.tabId, {
+        ...workspace,
+        ...pane,
+        sessionId: row.orcaSessionId,
+        title: row.title || 'Chat',
+      });
+  }
+  for (const row of terminals ?? []) {
+    if (
+      row.worktreeId !== workspace.workspaceKey ||
+      row.orphaned ||
+      !row.connected ||
+      tabs.has(row.tabId)
+    )
+      continue;
+    tabs.set(row.tabId, { ...workspace, tabId: row.tabId, title: row.title || 'Terminal' });
+  }
+  return [...tabs.values()];
+}
+
+export async function focusTab(runtime: Runtime, tab: DesktopTab): Promise<boolean> {
+  if (tab.hostId === 'local' && tab.sessionId) {
     const result = await runtime.call<{ ok?: boolean }>('agentSession.reveal', {
-      sessionId: chat.sessionId,
+      sessionId: tab.sessionId,
     });
     return result.ok === true;
   }
-  // Ask the desktop for its exact registered tab. Never resume or start a replacement conversation.
-  const worktree = workspaceSelector(chat);
-  const { tabs } = await runtime.call<Tabs>('session.tabs.list', { worktree });
-  const tab = tabs.find((row) => row.type === 'agent-session' && row.sessionId === chat.sessionId);
-  if (!tab) return false;
-  await runtime.call('session.tabs.activate', {
-    worktree,
-    tabId: tab.id,
-    navigation: 'host',
-    intent: 'user',
+  const result = await runtime.call<{ reveal?: { navigated?: boolean } }>('terminal.reveal', {
+    worktreeId: tab.workspaceKey,
+    tabId: tab.tabId,
+    leafId: tab.leafId ?? null,
+    executionHostId: tab.hostId,
   });
-  // Renderer selection may publish after the runtime acknowledges the request.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await new Promise((resolve) => setTimeout(resolve, 100));
-    const selected = await selectedChat(runtime).catch(() => null);
-    if (
-      selected?.sessionId === chat.sessionId &&
-      selected.hostId === chat.hostId &&
-      selected.workspaceKey === chat.workspaceKey
-    )
-      return true;
-  }
-  return false;
+  return result.reveal?.navigated === true;
 }
 
 export async function openReview(runtime: Runtime): Promise<boolean> {

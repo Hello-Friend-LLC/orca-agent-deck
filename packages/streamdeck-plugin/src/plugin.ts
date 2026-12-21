@@ -6,6 +6,8 @@ import {
   RuntimeClient,
   RuntimeUnavailableError,
   createRuntimeAdapter,
+  listPairedTabs,
+  makeRuntimeExec,
   openPluginPanel,
 } from '@orca-agent-deck/adapter-runtime';
 import { makeRaiser } from '@orca-agent-deck/window-raiser';
@@ -37,6 +39,9 @@ const logFailure = (what: string) => (e: unknown) =>
   streamDeck.logger.warn(`${what} failed: ${e instanceof Error ? e.name : 'error'}`);
 
 const runtime = new RuntimeClient();
+const cli = makeExec();
+const pairedExec = makeRuntimeExec({ client: runtime, fallback: cli });
+const chatHistory = new ChatHistory(runtime, (workspace) => listPairedTabs(pairedExec, workspace));
 
 // Slot mappings live in the plugin's global settings so they survive restarts of the app and Orca.
 // Settings can only be read once connected (awaiting them before connect never settles: exit 13),
@@ -71,7 +76,7 @@ async function createController(): Promise<DeckController> {
   // Steady state reads the runtime socket (no process spawns); the CLI is the degraded fallback.
   const orca = createRuntimeAdapter({
     client: runtime,
-    fallback: makeExec(),
+    fallback: cli,
     onFallback: (r) => streamDeck.logger.warn(`runtime socket unusable, using CLI: ${r}`),
     onRecover: () => streamDeck.logger.info('runtime socket back, CLI fallback off'),
   });
@@ -79,6 +84,14 @@ async function createController(): Promise<DeckController> {
   orca.revealLocal = process.platform === 'win32';
   orca.diag = (m) => streamDeck.logger.info(m);
   const deck = new DeckController(new BridgedAdapter(orca, statusFeed), store, raise);
+  deck.onFocus = (pane) =>
+    chatHistory.revealed({
+      hostId: pane.environment ? 'runtime:' + encodeURIComponent(pane.environment) : pane.hostId,
+      workspaceKey: pane.worktreeId,
+      tabId: pane.tabId,
+      leafId: pane.leafId,
+      title: pane.tabTitle || pane.title,
+    });
   deck.diag = (m) => streamDeck.logger.info(m);
   // Short host names for the badge: global setting `hostAliases` = { "ssh:build-1": "build" }.
   deck.hostAliases = globals.hostAliases ?? {};
@@ -239,7 +252,6 @@ paneSlot.setInfoKeys([
 ]);
 streamDeck.actions.registerAction(statusKey);
 streamDeck.actions.registerAction(attentionKey);
-const chatHistory = new ChatHistory(runtime);
 streamDeck.actions.registerAction(new NeedsMeKey(controller));
 streamDeck.actions.registerAction(new ChatSwitchKey(controller, chatHistory));
 streamDeck.actions.registerAction(new ReviewKey(controller, runtime));
