@@ -467,6 +467,11 @@ export class DeckController {
     ).state;
   }
 
+  botWorkerCounts(bot: string, hostId: string): { working: number; waiting: number } | undefined {
+    if (!this.orcaRunning || this.snapshot.omittedHostIds.includes(hostId)) return undefined;
+    return this.snapshot.botWorkers?.find((row) => row.hostId === hostId && row.bot === bot);
+  }
+
   private indexStatuses(): void {
     this.statusByKey = new Map();
     for (const e of this.snapshot.statuses)

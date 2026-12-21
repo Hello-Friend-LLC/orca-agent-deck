@@ -1,4 +1,5 @@
 import type { AttentionTier } from './overview.ts';
+import type { BotWorkerCounts } from './adapter.ts';
 import type { DeckState } from './status.ts';
 import { naturalMode, orcaIconArt, type IconMode } from './agent-icon-art.ts';
 import { ORCA_ICONS, type OrcaIcon } from './agent-icons.generated.ts';
@@ -231,13 +232,27 @@ const RECENT_LABEL_BOX: LabelBox = {
 const RECENT_TITLE_LIMIT = 22;
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-export function renderRecentKey(m: KeyModel): string {
+export function renderRecentKey(m: KeyModel, workers?: BotWorkerCounts): string {
   const start = svgOpen(144, '');
   if (m.state === 'unmapped') return start + '<rect width="144" height="144" fill="#000"/></svg>';
 
   const kind = agentKind(m);
   const background = AGENT_COLOURS.get(kind) ?? '#293747';
-  const [caption, indicator] = RECENT_STATUS[m.state];
+  const [stateCaption, indicator] = RECENT_STATUS[workers?.waiting ? 'needs_input' : m.state];
+  const workersOnly =
+    workers?.working && ['completed', 'idle', 'cancelled', 'offline'].includes(m.state);
+  const caption = workersOnly && !workers?.waiting ? 'Workers' : stateCaption;
+  const color = caption === 'Workers' ? RECENT_STATUS.working[1] : indicator;
+  const countLabel = (count: number, label: string) =>
+    count > 99 ? `99+ ${label}` : `${count} ${label}`;
+  const counts = [
+    workers?.working ? countLabel(workers.working, 'RUN') : '',
+    workers?.waiting ? countLabel(workers.waiting, 'ASK') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const topLabel = counts || ellipsis(kind.toUpperCase(), 10);
+  const topSize = counts ? Math.min(15, Math.floor((15 * 94) / textWidth(topLabel, 15))) : 15;
   const title = Array.from(
     segmenter.segment(m.label.trim().replace(/\s+/g, ' ')),
     (s) => s.segment,
@@ -258,8 +273,8 @@ export function renderRecentKey(m: KeyModel): string {
     start,
     `<rect width="144" height="144" fill="${background}"/>`,
     '<rect y="105" width="144" height="39" fill="#111821"/>',
-    '<rect y="105" width="36" height="39" fill="' + indicator + '"/>',
-    `<g fill="#fff"><text x="12" y="29" font-size="15" font-weight="700">${esc(ellipsis(kind.toUpperCase(), 10))}</text>`,
+    '<rect y="105" width="36" height="39" fill="' + color + '"/>',
+    `<g fill="#fff"><text x="12" y="29" font-size="${topSize}" font-weight="700">${esc(topLabel)}</text>`,
     ...body,
     `<text x="48" y="132" font-size="18" font-weight="700">${caption}</text></g>`,
     agentMark(kind, '#ffffff'),

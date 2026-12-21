@@ -106,12 +106,10 @@ export class RecentBotKey extends SingletonAction {
         await this.canvas.draw(
           id,
           key,
-          renderRecentKey({
-            state,
-            label: bot?.name ?? '',
-            line2: '',
-            agent: bot?.agent,
-          }),
+          renderRecentKey(
+            { state, label: bot?.name ?? '', line2: '', agent: bot?.agent },
+            bot && host ? deck.botWorkerCounts(bot.name, host) : undefined,
+          ),
         );
       }),
     );

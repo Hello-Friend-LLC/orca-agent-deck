@@ -23,6 +23,66 @@ it('builds a snapshot from terminal list + worktree ps', async () => {
   expect(claude?.state).toBe('done');
 });
 
+it('counts a bot’s live workspaces and inline agents on its own runtime', async () => {
+  const bot = 'Coordinator';
+  const worker = (worktreeId: string, sidebarStatus: string, state: string) => ({
+    worktreeId,
+    bot,
+    sidebarStatus,
+    agents: [{ paneKey: `${worktreeId}:leaf`, state, stateStartedAt: 123 }],
+  });
+  const worktrees = [
+    worker('active', 'working', 'working'),
+    worker('monitor', 'monitoring', 'working'),
+    worker('approval', 'permission', 'blocked'),
+    worker('terminal-title-guess', 'permission', 'idle'),
+    worker('finished', 'done', 'done'),
+    { ...worker('archived', 'working', 'working'), isArchived: true },
+    { ...worker('omitted', 'working', 'working'), hostId: 'ssh:down' },
+    {
+      ...worker('home', 'working', 'working'),
+      botHome: true,
+      agents: [
+        {
+          paneKey: 'home:leaf',
+          state: 'working',
+          stateStartedAt: 123,
+          subagentObservation: 'live',
+          children: [
+            { kind: 'agent', state: 'working', membership: 'live' },
+            { kind: 'agent', state: 'waiting', membership: 'live' },
+            { kind: 'agent', state: 'working', membership: 'settled' },
+            { kind: 'command', state: 'working', membership: 'live' },
+          ],
+          subagents: [{ state: 'working' }],
+        },
+        {
+          paneKey: 'home:older',
+          state: 'done',
+          stateStartedAt: 123,
+          subagentObservation: 'unverifiable',
+          subagents: [{ state: 'working' }],
+        },
+      ],
+    },
+  ];
+  const exec: Exec = async (args) => {
+    const ok = (result: object) => JSON.stringify({ ok: true, result });
+    if (args[0] === 'host')
+      return ok({ hosts: [{ id: 'paired', kind: 'environment', name: 'remote' }] });
+    if (args[0] === 'worktree') {
+      return args.includes('--environment')
+        ? ok({ worktrees, hostScope: { hostIds: ['local'], omittedHostIds: ['ssh:down'] } })
+        : ok({ worktrees: [worker('local', 'working', 'working')] });
+    }
+    return fixtureExec(args);
+  };
+  expect((await new CliAdapter(exec).snapshot()).botWorkers).toEqual([
+    { bot, hostId: 'local', working: 1, waiting: 0 },
+    { bot, hostId: 'env:paired', working: 3, waiting: 2 },
+  ]);
+});
+
 it('discovers native chats from worktree status without terminal entries and reveals local chats', async () => {
   const tabId = 'structured-agent-session-session-id';
   const paneKey = `${tabId}:leaf-id`;

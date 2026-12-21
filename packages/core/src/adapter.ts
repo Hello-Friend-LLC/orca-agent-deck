@@ -89,9 +89,16 @@ export interface AdapterHealth {
   fast?: boolean;
 }
 
+export interface BotWorkerCounts {
+  working: number;
+  waiting: number;
+}
+
 export interface Snapshot {
   panes: PaneInfo[];
   statuses: PaneStatusEvent[];
+  /** Live delegated work from Orca's worktree listing, per runtime host and bot name. */
+  botWorkers?: Array<BotWorkerCounts & { hostId: string; bot: string }>;
   /** Hosts whose panes are missing from the snapshot. */
   omittedHostIds: string[];
   /**

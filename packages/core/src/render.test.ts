@@ -287,3 +287,21 @@ it('renders compact agent-coloured keys with readable traffic-light states', () 
   expect(renderRecentKey({ ...m, state: 'awaiting_reply' })).toContain('Waiting');
   expect(renderRecentKey({ ...m, state: 'unmapped' })).not.toContain('<text');
 });
+
+it('distinguishes a bot’s own turn from work and requests delegated to its workers', () => {
+  const bot = { agent: 'claude', label: 'Queue coordinator', line2: '' };
+  const counts = { working: 4, waiting: 0 };
+  const delegated = renderRecentKey({ ...bot, state: 'completed' }, counts);
+  expect(delegated).toContain('>4 RUN</text>');
+  expect(delegated).toContain('>Workers</text>');
+  expect(delegated).toContain('y="105" width="36" height="39" fill="#63ef91"');
+  expect(renderRecentKey({ ...bot, state: 'working' }, counts)).toContain('>Working</text>');
+
+  const waiting = renderRecentKey({ ...bot, state: 'working' }, { ...counts, waiting: 2 });
+  expect(waiting).toContain('>4 RUN · 2 ASK</text>');
+  expect(waiting).toContain('>Waiting</text>');
+  expect(waiting).toContain('y="105" width="36" height="39" fill="#ff7e82"');
+  expect(renderRecentKey({ ...bot, state: 'completed' }, { working: 0, waiting: 0 })).toContain(
+    '>Done</text>',
+  );
+});

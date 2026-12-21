@@ -93,6 +93,13 @@ export const agentEntry = z.object({
   /** JSON string: `{questions: [...]}` for AskUserQuestion, `{approval: ...}` for a permission request. */
   interactivePrompt: z.string().nullish(),
   stateStartedAt: z.number(),
+  subagentObservation: z.string().nullish(),
+  subagents: lenientArray('subagents', z.object({ state: z.string() }), 'id').nullish(),
+  children: lenientArray(
+    'children',
+    z.object({ kind: z.string(), state: z.string(), membership: z.string() }),
+    'id',
+  ).nullish(),
   mainAgent: z
     .object({ state: z.string(), outcome: z.string().nullish(), stateStartedAt: z.number() })
     .nullish(),
@@ -114,6 +121,10 @@ export const worktreePsResponse = envelope(
         hostId: nullishDefault(z.string(), 'local'),
         /** True for the worktree the Orca window currently shows. */
         isActive: z.boolean().optional(),
+        isArchived: z.boolean().nullish(),
+        bot: z.string().nullish(),
+        botHome: z.boolean().nullish(),
+        sidebarStatus: z.string().nullish(),
         agents: nullishDefault(lenientArray('agents', agentEntry, 'paneKey'), []),
       }),
       'worktreeId',

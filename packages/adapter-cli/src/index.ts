@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { delimiter } from 'node:path';
 import type {
   AdapterHealth,
+  BotWorkerCounts,
   FocusResult,
   HostInfo,
   OrcaAdapter,
@@ -114,6 +115,40 @@ export function awaitingOf(
   return classifyFinalMessage(a.lastAssistantMessage).asks ? 'text' : null;
 }
 
+/** Orca resolves the owner of each workspace. Count a worker workspace once, like its Bots sidebar. */
+function countBotWorkers(
+  worktrees: z.infer<typeof worktreePsResponse>['result']['worktrees'],
+  omitted: ReadonlySet<string>,
+  hostId: string,
+): NonNullable<Snapshot['botWorkers']> {
+  const bots = new Map<string, BotWorkerCounts>();
+  for (const wt of worktrees) {
+    if (!wt.bot || wt.isArchived || omitted.has(wt.hostId)) continue;
+    const counts = bots.get(wt.bot) ?? { working: 0, waiting: 0 };
+    bots.set(wt.bot, counts);
+    if (wt.botHome) {
+      for (const agent of wt.agents) {
+        if (agent.subagentObservation !== 'live') continue;
+        const children = agent.children
+          ? agent.children.filter((child) => child.kind === 'agent' && child.membership === 'live')
+          : (agent.subagents ?? []);
+        for (const child of children) {
+          if (child.state === 'working' || child.state === 'monitoring') counts.working++;
+          if (child.state === 'waiting' || child.state === 'blocked') counts.waiting++;
+        }
+      }
+    } else if (
+      (wt.sidebarStatus === 'permission' || wt.sidebarStatus == null) &&
+      wt.agents.some((agent) => agent.state === 'waiting' || agent.state === 'blocked')
+    ) {
+      counts.waiting++;
+    } else if (wt.sidebarStatus === 'working' || wt.sidebarStatus === 'monitoring') {
+      counts.working++;
+    }
+  }
+  return [...bots].map(([bot, counts]) => ({ hostId, bot, ...counts }));
+}
+
 export { unreachableHostIds, type ListingHostScope };
 
 /** How long a `repo list` read stands: the project order changes only when the user drags a project. */
@@ -221,6 +256,7 @@ export class CliAdapter implements OrcaAdapter {
         const r = await this.snapshotOne(env.id);
         local.panes.push(...r.panes);
         local.statuses.push(...r.statuses);
+        if (r.botWorkers) (local.botWorkers ??= []).push(...r.botWorkers);
         paired.push({
           id: env.id,
           census: { omitted: r.omittedHostIds, down: r.downHostIds ?? [] },
@@ -383,9 +419,15 @@ export class CliAdapter implements OrcaAdapter {
       ...panes.map((p) => p.hostId),
       ...ps.result.worktrees.map((w) => (environment ? envHostId(environment) : w.hostId)),
     ]);
+    const botWorkers = countBotWorkers(
+      ps.result.worktrees,
+      omitted,
+      environment ? envHostId(environment) : LOCAL_HOST,
+    );
     return {
       panes,
       statuses,
+      ...(botWorkers.length ? { botWorkers } : {}),
       omittedHostIds: [...omitted],
       downHostIds: unreachableHostIds(termScope, psScope),
       busyHostIds: [...busy],
