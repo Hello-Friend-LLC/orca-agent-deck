@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Callout,
+  Collapsible,
   Row,
   Select,
   Spinner,
@@ -71,11 +72,24 @@ export function setup(ctx: PanelContext) {
 const tone = (state: string) => {
   if (state === 'working' || state === 'running' || state === 'active') return 'success';
   if (state === 'waiting' || state === 'blocked' || state === 'failed') return 'danger';
-  if (state === 'open' || state === 'paused') return 'warning';
+  if (state === 'open' || state === 'paused' || state === 'needs owner') return 'warning';
   return 'neutral';
 };
 
-function Entry({ row }: { row: Item }) {
+function Entry({ row, compact }: { row: Item; compact: boolean }) {
+  if (compact) {
+    const title = Array.from(row.title);
+    const clipped = title.length > 90;
+    if (clipped || row.detail) {
+      const preview = clipped ? title.slice(0, 89).join('').trimEnd() + '…' : row.title;
+      return (
+        <Collapsible title={preview} description={row.state}>
+          {clipped && <Text weight="semibold">{row.title}</Text>}
+          {row.detail && <Text muted>{row.detail}</Text>}
+        </Collapsible>
+      );
+    }
+  }
   return (
     <Box direction="column" gap="xs" padding="sm" border radius="md">
       <Row justify="between" align="start" gap="sm">
@@ -141,7 +155,13 @@ export default function HfWorkspace() {
               <Tab key={section.id} value={section.id} label={section.label}>
                 <Stack gap="sm">
                   {section.items.length > 0 ? (
-                    section.items.map((row) => <Entry key={row.id} row={row} />)
+                    section.items.map((row) => (
+                      <Entry
+                        key={row.id}
+                        row={row}
+                        compact={section.id === 'todos' || section.id === 'reports'}
+                      />
+                    ))
                   ) : (
                     <Text size="sm" muted>
                       {section.empty}

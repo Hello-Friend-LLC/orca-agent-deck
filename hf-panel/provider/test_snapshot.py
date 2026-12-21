@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -34,7 +35,38 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(actual["state"], "ok")
             self.assertEqual([row["mem_id"] for row in actual["memory"]], ["M1"])
             self.assertEqual([row["todo_id"] for row in actual["todos"]], ["T1"])
+            self.assertEqual(actual["reports"], [])
             self.assertEqual(read_store("missing")["state"], "not-found")
+
+    def test_reports_have_their_own_limit_and_keep_legacy_tasks_visible(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"HF_SESSION_SENTINEL_HOME": folder}):
+            with closing(sqlite3.connect(Path(folder) / "sentinel.db")) as con, con:
+                con.executescript("""
+                    CREATE TABLE session_todos (session_id,todo_id,text,state,actor,tracker_id,updated_at,
+                                               source,disposition,detail);
+                    INSERT INTO session_todos VALUES
+                     ('selected','T1','Check build','open','main',NULL,2,NULL,NULL,'Run the target tests'),
+                     ('selected','R1','[open:rollup wi-worker 111] Address the report','open','worker',NULL,99,
+                      'report:111:open.rollup:owed',NULL,NULL);
+                    CREATE TABLE session_reports (session_id,report_id,kind,title,detail,state,actor,updated_at);
+                    INSERT INTO session_reports VALUES
+                     ('selected','C1','finding-candidate','Unexpected shutdown','Evidence','captured','main',100),
+                     ('selected','C2','observation','Reviewed','','archived','main',101),
+                     ('other','C3','observation','Other session','','captured','main',101);
+                """)
+                con.executemany(
+                    "INSERT INTO session_todos VALUES (?,?,'Other report','open','worker',NULL,?,"
+                    "'report:111:gap.env',NULL,NULL)",
+                    [("selected", f"R{i}", i + 20) for i in range(2, 80)],
+                )
+            actual = read_store("selected")
+            self.assertEqual(actual["state"], "ok")
+            self.assertEqual([(row["todo_id"], row["detail"]) for row in actual["todos"]],
+                             [("T1", "Run the target tests")])
+            self.assertEqual([row["report_id"] for row in actual["reports"][:2]], ["C1", "todo:R1"])
+            self.assertEqual(actual["reports"][1]["title"], "Address the report")
+            self.assertEqual(actual["reports"][1]["state"], "needs owner")
+            self.assertEqual(len(actual["reports"]), 61)
 
     def test_resolver_passes_exact_parameters_and_only_runs_on_known_hosts(self):
         def query(statement, params, **kwargs):

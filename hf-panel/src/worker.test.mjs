@@ -9,7 +9,7 @@ test('an empty desktop returns sections without probing HF hosts', async () => {
   assert.equal(result.source, 'Select a workspace in Orca.');
   assert.deepEqual(
     result.sections.map((section) => section.id),
-    ['session', 'todos', 'memory', 'agents'],
+    ['session', 'todos', 'reports', 'memory', 'agents'],
   );
   assert.deepEqual(worker.refusals, []);
   await worker.deactivate();

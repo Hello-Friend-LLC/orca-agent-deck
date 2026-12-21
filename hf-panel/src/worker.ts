@@ -39,8 +39,23 @@ type Worktree = {
 interface Store {
   state: string;
   session?: { host?: string; work_id?: string; state?: string; updated_at?: number } | null;
-  todos?: { todo_id: string; text: string; state: string; actor?: string; tracker_id?: string }[];
+  todos?: {
+    todo_id: string;
+    text: string;
+    state: string;
+    actor?: string;
+    tracker_id?: string;
+    detail?: string;
+  }[];
   memory?: { mem_id: string; mem_key?: string; text: string }[];
+  reports?: {
+    report_id: string;
+    kind: string;
+    title: string;
+    detail?: string;
+    state: string;
+    actor?: string;
+  }[];
 }
 
 const HF_HELPER = fileURLToPath(new URL('../provider/snapshot.py', import.meta.url));
@@ -92,7 +107,22 @@ export function makeSections(store: Store, agent?: AgentRow): Section[] {
       items: todos.map((row) => ({
         id: row.todo_id,
         title: row.text,
-        detail: [row.actor, row.tracker_id].filter(Boolean).join(' · '),
+        detail: [[row.actor, row.tracker_id].filter(Boolean).join(' · '), row.detail]
+          .filter(Boolean)
+          .join('\n'),
+        state: row.state,
+      })),
+    },
+    {
+      id: 'reports',
+      label: 'Reports',
+      empty: 'No reports for this session.',
+      items: (store.reports ?? []).map((row) => ({
+        id: row.report_id,
+        title: row.title,
+        detail: [[row.kind.replaceAll('-', ' '), row.actor].filter(Boolean).join(' · '), row.detail]
+          .filter(Boolean)
+          .join('\n'),
         state: row.state,
       })),
     },
@@ -121,11 +151,11 @@ function readStore(identity: object, signal: AbortSignal): Promise<Store> {
   return new Promise((resolve) => {
     execFile(
       python,
-      [HF_HELPER, JSON.stringify(identity)],
+      ['-B', HF_HELPER, JSON.stringify(identity)],
       {
         signal,
         timeout: 14_000,
-        maxBuffer: 512 * 1024,
+        maxBuffer: 4 * 1024 * 1024,
         windowsHide: true,
       },
       (error, output) => {
