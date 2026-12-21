@@ -51,30 +51,28 @@ Offline install, building from source and first steps: [Install and quick start]
 - [Architecture](docs/architecture.md)
 - [Bridge protocol](docs/bridge-protocol.md)
 
-## Automatic agent tiles on Stream Deck XL
+## Recent agents on Stream Deck XL
 
-The Hello Friend fork includes an **Orca Agents** layout for the 32-key Stream Deck XL.
-Its first two keys are Status and Attention. The remaining keys fill automatically
-with agents from local Orca and paired environments as Orca discovers them.
-An agent keeps its key while it is listed. Closing an agent frees its key, and
-manual pins take precedence. Attention continues to show agents that need you
-when all 30 tiles are occupied.
+The Hello Friend fork includes an **Orca Recent** profile. Its nine keys occupy
+the upper-right 3×3 block. They show the agents with the most recent assistant
+messages or tool calls reported by Orca, including paired environments. Plain
+shell output and status changes alone do not enter this list. An agent keeps its
+position while it is among the nine most recent. A vacancy stays dark.
 
-Build the Stream Deck plugin using the development instructions below, then
-generate the ready-to-import profile with Python 3:
+The tile's background identifies the agent. Green means working, yellow means
+paused or done, and red means waiting for you or an error. The status word
+appears next to the indicator. Titles are limited to 22 characters and two lines.
+
+Build the Stream Deck plugin from this branch. Generate and open the profile in
+Stream Deck using this command and the resulting file.
 
 ```sh
-python scripts/build-xl-profile.py "Orca Agents.streamDeckProfile"
+python scripts/build-xl-profile.py "Orca Recent.streamDeckProfile"
 ```
 
-Open the profile file with Stream Deck after installing the fork's Stream Deck
-plugin. Automatic assignment is enabled on the profile's Pane slots. A Pane
-slot added by hand still uses manual assignment.
-
 Terminal keys and local native chat keys use Orca's corresponding focus routes.
-A paired native chat key brings its workspace into view. The current desktop
-runtime's paired pane reveal addresses terminal surfaces, so select the native
-chat from that workspace when needed.
+A paired native chat key brings its workspace into view. Select the native chat
+from that workspace when needed.
 
 ## Development
 

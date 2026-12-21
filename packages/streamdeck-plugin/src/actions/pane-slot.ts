@@ -16,6 +16,7 @@ import {
   driftClock,
   driftSeed,
   renderKey,
+  renderRecentKey,
   type DeckController,
   type LayoutCell,
   type SlotView,
@@ -62,6 +63,8 @@ export class PaneSlot extends SingletonAction {
   private readonly create: () => Promise<DeckController>;
   private ready: Promise<DeckController> | undefined;
   private readonly views = new Map<string, SlotView>();
+  private readonly recentSlots = new Set<string>();
+  private readonly targetsOnDown = new Map<string, string | null>();
   private tick = 0;
   /** Spinner position, advanced by `spinnerAdvances` so a busy deck is not flooded with images. */
   private spin = 0;
@@ -96,9 +99,11 @@ export class PaneSlot extends SingletonAction {
   /** Is anything on the deck changing with time: a spinner, a hint about to expire, Jewel's drift? */
   private animating(): boolean {
     if (this.hints.size > 0) return true;
-    if (appearance.current.keyTheme === 'jewel') return true;
-    for (const id of this.canvas.keys.keys())
-      if (this.views.get(id)?.state === 'working') return true;
+    for (const id of this.canvas.keys.keys()) {
+      if (this.recentSlots.has(id)) continue;
+      if (appearance.current.keyTheme === 'jewel' || this.views.get(id)?.state === 'working')
+        return true;
+    }
     return false;
   }
 
@@ -123,8 +128,11 @@ export class PaneSlot extends SingletonAction {
     // Reinstalling gives keys new contexts: carry the mapping over by device and position.
     const c = await this.controller();
     if (!this.canvas.keys.has(ev.action.id)) return;
-    c.setAutoSlot(ev.action.id, ev.payload.settings.autoAssign === true);
-    if (coords) {
+    const auto = ev.payload.settings.autoAssign;
+    const recent = auto === 'recent';
+    if (recent) this.recentSlots.add(ev.action.id);
+    c.setAutoSlot(ev.action.id, recent ? 'recent' : auto === true);
+    if (coords && !recent) {
       const live = new Set(this.canvas.keys.keys());
       c.locateSlot(
         ev.action.id,
@@ -141,17 +149,23 @@ export class PaneSlot extends SingletonAction {
     this.canvas.remove(ev.action.id);
     this.views.delete(ev.action.id);
     this.indexes.delete(ev.action.id);
+    this.recentSlots.delete(ev.action.id);
+    this.targetsOnDown.delete(ev.action.id);
     this.ctl?.setAutoSlot(ev.action.id, false);
   }
 
   override onKeyDown(ev: KeyDownEvent): void {
-    this.gestures.keyDown(ev.action.id);
+    const id = ev.action.id;
+    if (this.recentSlots.has(id)) this.targetsOnDown.set(id, this.ctl?.slotTarget(id) ?? null);
+    this.gestures.keyDown(id);
   }
 
   /** A tap focuses; a hold already acted while the key was down. */
   override async onKeyUp(ev: KeyUpEvent): Promise<void> {
-    if (!this.gestures.keyUp(ev.action.id)) return;
     const id = ev.action.id;
+    const expectedTarget = this.targetsOnDown.get(id);
+    this.targetsOnDown.delete(id);
+    if (!this.gestures.keyUp(id)) return;
     const c = await this.controller();
     // With the Orca panel in view a tap selects the key there (its details open).
     const key = this.panel.selecting() ? this.keyOfSlot(id) : null;
@@ -171,7 +185,7 @@ export class PaneSlot extends SingletonAction {
       void this.repaint();
     }
     const t0 = Date.now();
-    const r = await c.press(id);
+    const r = await c.press(id, expectedTarget);
     const host = c.slotHost(id);
     streamDeck.logger.info(
       `press slot=${id.slice(0, 6)} -> ${r} ${Date.now() - t0}ms${host ? ` (${host === 'local' ? 'local' : host.split(':')[0]})` : ''}`,
@@ -362,7 +376,7 @@ export class PaneSlot extends SingletonAction {
     const now = Date.now();
     let working = 0;
     for (const id of this.canvas.keys.keys())
-      if (this.views.get(id)?.state === 'working') working++;
+      if (!this.recentSlots.has(id) && this.views.get(id)?.state === 'working') working++;
     if (spinnerAdvances(this.tick, working)) this.spin++;
     // Jewel drifts on a clock stepped for the number of keys, so the deck stays near Elgato's image rate.
     const t = driftClock(now, this.canvas.keys.size);
@@ -375,15 +389,17 @@ export class PaneSlot extends SingletonAction {
         if (hint && hint.until <= now) this.hints.delete(id);
         const shown = hint && hint.until > now && hint.text ? { ...v, label: hint.text } : v;
         const n = this.indexes.get(id);
-        const svg = renderKey(
-          { ...shown, keyNumber: n === undefined ? undefined : String(n) },
-          {
-            size: 144,
-            spin: this.spin,
-            drift: { t, seed: driftSeed(id) },
-            ...appearance.options(),
-          },
-        );
+        const svg = this.recentSlots.has(id)
+          ? renderRecentKey(shown)
+          : renderKey(
+              { ...shown, keyNumber: n === undefined ? undefined : String(n) },
+              {
+                size: 144,
+                spin: this.spin,
+                drift: { t, seed: driftSeed(id) },
+                ...appearance.options(),
+              },
+            );
         await this.canvas.draw(id, k, svg);
       }),
     );

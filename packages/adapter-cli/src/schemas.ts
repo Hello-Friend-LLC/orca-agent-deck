@@ -81,6 +81,8 @@ export const agentEntry = z.object({
   state: z.string(),
   agentType: z.string().nullish(),
   toolName: z.string().nullish(),
+  toolInput: z.string().nullish(),
+  updatedAt: z.number().nullish(),
   interrupted: nullishDefault(z.boolean(), false),
   conversationName: z.string().nullish(),
   displayName: z.string().nullish(),

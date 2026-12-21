@@ -108,7 +108,7 @@ export class DeckController {
    */
   refreshDeadlineMs = REFRESH_DEADLINE_MS;
 
-  private readonly autoSlots = new Set<string>();
+  private readonly autoSlots = new Map<string, true | 'recent'>();
   private readonly autoBindings = new Map<string, PaneBinding>();
 
   private readonly adapter: OrcaAdapter;
@@ -319,8 +319,8 @@ export class DeckController {
     return out;
   }
 
-  setAutoSlot(slot: string, enabled: boolean): void {
-    if (enabled) this.autoSlots.add(slot);
+  setAutoSlot(slot: string, mode: boolean | 'recent'): void {
+    if (mode) this.autoSlots.set(slot, mode);
     else {
       this.autoSlots.delete(slot);
       this.autoBindings.delete(slot);
@@ -337,43 +337,71 @@ export class DeckController {
     const id = (b: PaneBinding) => `${b.executionHostId ?? LOCAL_HOST}\0${b.paneKey}`;
     const pinned = new Set(this.store.bindings().map(id));
     const available = new Map<string, PaneBinding>();
+    const recent = new Map<string, number>();
     // Fill vacancies with agents needing attention first, then the remaining live agents.
     const panes = [...this.urgentPanes().map(({ pane }) => pane), ...this.snapshot.panes];
     for (const pane of panes) {
       if ((!pane.agentType && !endedBadly(pane)) || pane.orphaned || !pane.connected) continue;
       const binding = bindingOf(pane);
-      if (!pinned.has(id(binding))) available.set(id(binding), binding);
+      const key = id(binding);
+      if (pinned.has(key)) continue;
+      available.set(key, binding);
+      if (pane.transcriptActivityAt) recent.set(key, pane.transcriptActivityAt);
     }
 
     const autoSlots = slots.filter(
       (slot) => this.autoSlots.has(slot) && !this.store.get(slot)?.pane,
     );
+    const recentCount = autoSlots.filter((slot) => this.autoSlots.get(slot) === 'recent').length;
+    const recentKeys = [...recent]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, recentCount)
+      .map(([key]) => key);
+    const recentAvailable = new Map<string, PaneBinding>();
+    for (const key of recentKeys) {
+      const binding = available.get(key);
+      if (binding) recentAvailable.set(key, binding);
+      available.delete(key);
+    }
+    const candidatesFor = (slot: string) =>
+      this.autoSlots.get(slot) === 'recent' ? recentAvailable : available;
     const wanted = new Set(autoSlots);
     for (const [slot, binding] of this.autoBindings) {
-      const current = available.get(id(binding));
+      const candidates = candidatesFor(slot);
+      const current = candidates.get(id(binding));
       const hostOmitted = this.snapshot.omittedHostIds.includes(
         binding.executionHostId ?? LOCAL_HOST,
       );
-      if (wanted.has(slot) && (current || (hostOmitted && !pinned.has(id(binding))))) {
+      const keepOmitted = candidates === available && hostOmitted && !pinned.has(id(binding));
+      if (wanted.has(slot) && (current || keepOmitted)) {
         this.autoBindings.set(slot, current ?? binding);
-        available.delete(id(binding));
+        candidates.delete(id(binding));
       } else {
         this.autoBindings.delete(slot);
       }
     }
-    const candidates = available.values();
     for (const slot of autoSlots) {
       if (this.autoBindings.has(slot)) continue;
-      const { value } = candidates.next();
-      if (value) this.autoBindings.set(slot, value);
+      const candidates = candidatesFor(slot);
+      const candidate = candidates.entries().next().value;
+      if (!candidate) continue;
+      const [key, binding] = candidate;
+      this.autoBindings.set(slot, binding);
+      candidates.delete(key);
     }
     if (this.autoBindings.size !== previousCount)
       this.diag?.(`auto tiles: ${this.autoBindings.size} / ${autoSlots.length} populated`);
   }
 
-  async press(slot: string): Promise<PressResult> {
+  slotTarget(slot: string): string | null {
+    const binding = this.slotBinding(slot);
+    return binding ? JSON.stringify([binding.executionHostId, binding.paneKey]) : null;
+  }
+
+  async press(slot: string, expectedTarget?: string | null): Promise<PressResult> {
     const b = this.slotBinding(slot);
-    if (!b) return 'unmapped';
+    if (!b || (expectedTarget !== undefined && expectedTarget !== this.slotTarget(slot)))
+      return 'unmapped';
     const pane = this.registry.get(b.paneKey, b.executionHostId);
     if (!pane) {
       // The pane is missing for now (a paired server reconnecting after wake): at least bring

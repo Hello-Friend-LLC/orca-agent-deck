@@ -195,6 +195,81 @@ function agentIcon(
   return pictogram ? { pictogram } : { letter: harnessLabel(kind) };
 }
 
+const AGENT_COLOURS = new Map([
+  ['codex', '#1b416d'],
+  ['claude', '#6c382e'],
+  ['gemini', '#493678'],
+  ['antigravity', '#344772'],
+  ['cursor', '#39444f'],
+  ['opencode', '#36514f'],
+  ['pi', '#514169'],
+]);
+
+const RECENT_STATUS: Record<DeckState, readonly [string, string]> = {
+  working: ['Working', '#63ef91'],
+  idle: ['Paused', '#ffd86d'],
+  completed: ['Done', '#ffd86d'],
+  cancelled: ['Paused', '#ffd86d'],
+  needs_input: ['Waiting', '#ff7e82'],
+  awaiting_reply: ['Waiting', '#ff7e82'],
+  error: ['Error', '#ff7e82'],
+  offline: ['Offline', '#aab4c0'],
+  unreachable: ['Offline', '#aab4c0'],
+  unmapped: ['', '#000000'],
+};
+
+/** At deck distance two short lines are easier to scan than one dense label. */
+const RECENT_LABEL_BOX: LabelBox = {
+  top: 43,
+  bottom: 101,
+  width: 118,
+  minSize: 20,
+  maxSize: 23,
+  line: 1.13,
+  widthScale: 1.07,
+};
+const RECENT_TITLE_LIMIT = 22;
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+export function renderRecentKey(m: KeyModel): string {
+  const start = svgOpen(144, '');
+  if (m.state === 'unmapped') return start + '<rect width="144" height="144" fill="#000"/></svg>';
+
+  const kind = agentKind(m);
+  const background = AGENT_COLOURS.get(kind) ?? '#293747';
+  const [caption, indicator] = RECENT_STATUS[m.state];
+  const title = Array.from(
+    segmenter.segment(m.label.trim().replace(/\s+/g, ' ')),
+    (s) => s.segment,
+  );
+  const label =
+    title.length > RECENT_TITLE_LIMIT
+      ? title
+          .slice(0, RECENT_TITLE_LIMIT - 1)
+          .join('')
+          .trimEnd() + '…'
+      : title.join('');
+  const { lines, size } = layoutLabel(label, RECENT_LABEL_BOX);
+  const body = lines.map(
+    (line, i) =>
+      `<text x="12" y="${(62 + i * size * RECENT_LABEL_BOX.line).toFixed(1)}" font-size="${size}" font-weight="700">${esc(line)}</text>`,
+  );
+  return [
+    start,
+    `<rect width="144" height="144" fill="${background}"/>`,
+    '<rect y="105" width="144" height="39" fill="#111821"/>',
+    `<g fill="#fff"><text x="12" y="29" font-size="15" font-weight="700">${esc(ellipsis(kind.toUpperCase(), 10))}</text>`,
+    ...body,
+    `<text x="31" y="131" font-size="18" font-weight="700">${caption}</text></g>`,
+    agentMark(kind, '#ffffff'),
+    `<circle cx="18" cy="125" r="6" fill="${indicator}"/>`,
+    m.focused
+      ? '<rect x="2" y="2" width="140" height="140" fill="none" stroke="#fff" stroke-width="4"/>'
+      : '',
+    '</svg>',
+  ].join('');
+}
+
 export function renderKey(m: KeyModel, o: RenderOptions = {}): string {
   if (o.theme && o.theme !== KeyTheme.Classic)
     return framedKey(m, o, framePalette(o.theme, !!o.highContrast));

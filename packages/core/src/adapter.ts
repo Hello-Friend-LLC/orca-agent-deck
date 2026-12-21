@@ -35,6 +35,8 @@ export interface PaneInfo extends PaneRef {
   orphaned?: boolean;
   /** ms epoch of the pane's last output, when Orca reports it. */
   lastOutputAt?: number | null;
+  /** Most recent assistant message or tool call observed in Orca's agent evidence (ms epoch). */
+  transcriptActivityAt?: number;
   /**
    * Where Orca's sidebar shows the pane, lower first, compared item by item: host (this machine first, then
    * `host list` order), project (`repo list` order, unknown last), workspace (pinned first, then Orca's `sortOrder`

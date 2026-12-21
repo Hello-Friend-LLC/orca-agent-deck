@@ -1,3 +1,4 @@
+import { renderRecentKey } from './render.ts';
 import { describe, expect, it } from 'vitest';
 import {
   decodeKey,
@@ -260,4 +261,22 @@ it('statusInfo says the Orca response was unexpected, not that Orca is down', as
     caption: 'unexpected Orca response',
     short: 'bad response',
   });
+});
+
+it('renders compact agent-coloured keys with readable traffic-light states', () => {
+  const m = { agent: 'codex', label: 'Short title extra words should be cut', line2: '' };
+  const working = renderRecentKey({ ...m, state: 'working' });
+  expect(working).toContain('#1b416d');
+  expect(working).toContain('#63ef91');
+  expect(working).toContain('Working');
+  expect(working).toContain('…');
+  expect(working).not.toContain('should be cut');
+
+  const paused = renderRecentKey({ ...m, agent: 'claude', state: 'idle' });
+  expect(paused).toContain('#6c382e');
+  expect(paused).toContain('#ffd86d');
+  expect(paused).toContain('Paused');
+  expect(renderRecentKey({ ...m, state: 'awaiting_reply' })).toContain('#ff7e82');
+  expect(renderRecentKey({ ...m, state: 'awaiting_reply' })).toContain('Waiting');
+  expect(renderRecentKey({ ...m, state: 'unmapped' })).not.toContain('<text');
 });

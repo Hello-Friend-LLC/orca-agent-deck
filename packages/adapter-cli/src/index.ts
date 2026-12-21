@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { delimiter } from 'node:path';
 import type {
   AdapterHealth,
@@ -118,7 +119,33 @@ export { unreachableHostIds, type ListingHostScope };
 /** How long a `repo list` read stands: the project order changes only when the user drags a project. */
 const REPO_LIST_MS = 60_000;
 
+interface TranscriptActivity {
+  message: string | null;
+  tool: string | null;
+  at: number;
+}
+
+function fingerprint(text: string | null | undefined): string | null {
+  return text?.trim() ? createHash('sha256').update(text).digest('hex') : null;
+}
+
+function transcriptActivity(
+  row: z.infer<typeof agentEntry>,
+  previous: TranscriptActivity | undefined,
+): TranscriptActivity {
+  const message = fingerprint(row.lastAssistantMessage);
+  const tool = row.toolName ? fingerprint(JSON.stringify([row.toolName, row.toolInput])) : null;
+  const changed = (message && message !== previous?.message) || (tool && tool !== previous?.tool);
+  const at = previous?.at ?? 0;
+  return { message, tool, at: changed ? Math.max(at, row.updatedAt ?? row.stateStartedAt) : at };
+}
+
 export class CliAdapter implements OrcaAdapter {
+  // Remember fingerprints instead of retaining transcript text or command arguments.
+  private readonly activityByEnvironment = new Map<
+    string | null,
+    Map<string, TranscriptActivity>
+  >();
   /**
    * One read costs 4 `orca` spawns (status, terminal list, worktree ps, host list), and NFR-2 allows
    * 1 call per second.
@@ -291,10 +318,14 @@ export class CliAdapter implements OrcaAdapter {
       sidebarRank: rankOf(t),
     }));
     const statuses: PaneStatusEvent[] = [];
+    const previousActivity = this.activityByEnvironment.get(environment);
+    const nextActivity = new Map<string, TranscriptActivity>();
     for (const wt of ps.result.worktrees) {
       for (const a of wt.agents) {
         const state = (a.mainAgent?.state ?? a.state) as AgentRawState;
         if (!RAW_STATES.has(state)) continue;
+        const activityKey = JSON.stringify([wt.hostId, a.paneKey]);
+        nextActivity.set(activityKey, transcriptActivity(a, previousActivity?.get(activityKey)));
         if (a.agentType && a.paneKey.startsWith(CHAT_TAB_PREFIX)) {
           // Orca lists native chats in worktree.ps but excludes them from terminal.list.
           const colon = a.paneKey.indexOf(':');
@@ -330,10 +361,14 @@ export class CliAdapter implements OrcaAdapter {
         });
       }
     }
+    this.activityByEnvironment.set(environment, nextActivity);
     // Hooks report the agent even when the pane title/identity does not show it (e.g. claude inside tmux).
     for (const p of panes) {
       if (!p.agentType)
         p.agentType = statuses.find((x) => x.paneKey === p.paneKey)?.agentType ?? null;
+      const hostId = wts.get(p.worktreeId)?.hostId ?? p.hostId;
+      const activity = nextActivity.get(JSON.stringify([hostId, p.paneKey]));
+      if (activity?.at) p.transcriptActivityAt = activity.at;
     }
     const termScope = terms.result.hostScope;
     const psScope = ps.result.hostScope;

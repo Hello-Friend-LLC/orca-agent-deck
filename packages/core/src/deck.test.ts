@@ -100,6 +100,38 @@ it('fills automatic keys, keeps their positions and uses the normal focus action
   expect(pinned.get('manual')?.label).toBe(a.title);
 });
 
+it('keeps the newest transcript-active cohort and frees a key when a newer agent appears', async () => {
+  const older = pane('older:1', { transcriptActivityAt: 100 });
+  const newer = pane('newer:1', { transcriptActivityAt: 200 });
+  const inactive = pane('inactive:1', { lastOutputAt: 500 });
+  const third = pane('third:1', { transcriptActivityAt: 95 });
+  const snap: Snapshot = {
+    panes: [older, newer, inactive, third],
+    statuses: [{ paneKey: inactive.paneKey, state: 'working', stateStartedAt: 500 }],
+    omittedHostIds: [],
+  };
+  const { a: adapter, focused } = fake(snap);
+  const deck = new DeckController(adapter, new MappingStore());
+  const slots = ['recent-1', 'recent-2'];
+  for (const slot of slots) deck.setAutoSlot(slot, 'recent');
+
+  const initial = await deck.refresh(slots);
+  expect([...initial.values()].map((v) => v.label)).toEqual([newer.title, older.title]);
+  const pressed = deck.slotTarget('recent-2');
+  third.transcriptActivityAt = 300;
+  const updated = await deck.refresh(slots);
+  expect([...updated.values()].map((v) => v.label)).toEqual([newer.title, third.title]);
+  expect(await deck.press('recent-2', pressed)).toBe('unmapped');
+  expect(await deck.press('recent-2', deck.slotTarget('recent-2'))).toBe('focused');
+  expect(focused).toEqual([third.handle]);
+
+  snap.panes = [inactive];
+  expect([...(await deck.refresh(slots)).values()].map((v) => v.state)).toEqual([
+    'unmapped',
+    'unmapped',
+  ]);
+});
+
 it('keeps a mapping when its host is down and shows unreachable', async () => {
   const store = new MappingStore();
   const snap: Snapshot = {

@@ -61,6 +61,40 @@ it('discovers native chats from worktree status without terminal entries and rev
   expect(calls.at(-1)).toEqual(['agent', 'reveal-chat', '--session', 'session-id', '--json']);
 });
 
+it('dates transcript evidence without promoting status-only updates', async () => {
+  const paneKey = 'structured-agent-session-session:leaf';
+  const row = {
+    paneKey,
+    agentType: 'codex',
+    state: 'working',
+    stateStartedAt: 100,
+    updatedAt: 110,
+    lastAssistantMessage: '',
+    toolName: '',
+    toolInput: '',
+  };
+  const adapter = new CliAdapter(async (args) => {
+    if (args[0] !== 'worktree') return fixtureExec(args);
+    return JSON.stringify({
+      ok: true,
+      result: { worktrees: [{ worktreeId: 'w', agents: [row] }] },
+    });
+  });
+  const activity = async () =>
+    (await adapter.snapshot()).panes.find((p) => p.paneKey === paneKey)?.transcriptActivityAt;
+  expect(await activity()).toBeUndefined();
+  Object.assign(row, { toolName: 'Bash', toolInput: 'first', updatedAt: 120 });
+  expect(await activity()).toBe(120);
+  Object.assign(row, { state: 'waiting', updatedAt: 130 });
+  expect(await activity()).toBe(120);
+  Object.assign(row, { toolInput: 'second', updatedAt: 140 });
+  expect(await activity()).toBe(140);
+  Object.assign(row, { toolName: '', lastAssistantMessage: 'Finished', updatedAt: 150 });
+  expect(await activity()).toBe(150);
+  Object.assign(row, { state: 'idle', updatedAt: 160 });
+  expect(await activity()).toBe(150);
+});
+
 it('focus returns ok', async () => {
   expect(
     await new CliAdapter(fixtureExec).focus({ paneKey: 'a:b', hostId: 'local', handle: 'h' }),
