@@ -143,7 +143,12 @@ export async function listPairedTabs(exec: Exec, workspace: WorkspaceRef): Promi
       tabs.has(row.tabId)
     )
       continue;
-    tabs.set(row.tabId, { ...workspace, tabId: row.tabId, title: row.title || 'Terminal' });
+    tabs.set(row.tabId, {
+      ...workspace,
+      tabId: row.tabId,
+      leafId: row.leafId,
+      title: row.title || 'Terminal',
+    });
   }
   return [...tabs.values()];
 }
@@ -155,10 +160,25 @@ export async function focusTab(runtime: Runtime, tab: DesktopTab): Promise<boole
     });
     return result.ok === true;
   }
+  if (!tab.leafId) {
+    if (runtimeEnvironment(tab.hostId)) return false;
+    const target = workspaceSelector(tab);
+    await runtime.call('session.tabs.activate', {
+      worktree: target,
+      tabId: tab.tabId,
+      intent: 'user',
+    });
+    const selected = await selectedTab(runtime);
+    return (
+      selected?.hostId === tab.hostId &&
+      selected.workspaceKey === tab.workspaceKey &&
+      selected.tabId === tab.tabId
+    );
+  }
   const result = await runtime.call<{ reveal?: { navigated?: boolean } }>('terminal.reveal', {
     worktreeId: tab.workspaceKey,
     tabId: tab.tabId,
-    leafId: tab.leafId ?? null,
+    leafId: tab.leafId,
     executionHostId: tab.hostId,
   });
   return result.reveal?.navigated === true;

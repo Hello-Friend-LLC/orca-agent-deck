@@ -5,12 +5,13 @@ import { focusTab, listPairedTabs, openReview, selectedTab } from './desktop.ts'
 const workspace = { hostId: 'runtime:lab', workspaceKey: 'ws1' };
 const agentTab = { id: 'tab-a', type: 'agent-session', sessionId: 'chat-a', title: 'Chat A' };
 const chat = {
+  leafId: 'leaf-a',
   ...workspace,
   tabId: agentTab.id,
   sessionId: agentTab.sessionId,
   title: agentTab.title,
 };
-const terminal = { ...workspace, tabId: 'term-b', title: 'Terminal B' };
+const terminal = { ...workspace, tabId: 'term-b', title: 'Terminal B', leafId: 'l1' };
 
 describe('Orca workspace controls', () => {
   it('reads the exact selected chat from the foreground workspace', async () => {
@@ -19,7 +20,10 @@ describe('Orca workspace controls', () => {
       .mockResolvedValueOnce({
         windows: [{ kind: 'main', focused: true, view: { activeWorkspace: workspace } }],
       })
-      .mockResolvedValueOnce({ activeTabId: 'tab-a', tabs: [agentTab] });
+      .mockResolvedValueOnce({
+        activeTabId: 'tab-a',
+        tabs: [{ ...agentTab, activeLeafId: chat.leafId }],
+      });
     expect(await selectedTab({ call } as Pick<RuntimeClient, 'call'>)).toEqual(chat);
     expect(call).toHaveBeenLastCalledWith('session.tabs.list', { worktree: 'id:ws1' });
   });
@@ -30,7 +34,7 @@ describe('Orca workspace controls', () => {
     expect(call).toHaveBeenLastCalledWith('terminal.reveal', {
       worktreeId: 'ws1',
       tabId: chat.tabId,
-      leafId: null,
+      leafId: chat.leafId,
       executionHostId: workspace.hostId,
     });
     expect(await focusTab({ call }, { ...terminal, leafId: 'leaf-b' })).toBe(true);
