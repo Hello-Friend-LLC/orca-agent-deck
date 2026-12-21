@@ -19,6 +19,7 @@ import { FileSlotStorage, defaultMappingsPath } from './mapping-file.ts';
 import { PaneSlot } from './actions/pane-slot.ts';
 import { StatusKey } from './actions/status.ts';
 import { AttentionKey } from './actions/attention.ts';
+import { RecentBotKey } from './actions/recent-bot.ts';
 import {
   ChatHistory,
   NeedsMeKey,
@@ -254,6 +255,9 @@ streamDeck.actions.registerAction(statusKey);
 streamDeck.actions.registerAction(attentionKey);
 streamDeck.actions.registerAction(new NeedsMeKey(controller));
 streamDeck.actions.registerAction(new ChatSwitchKey(controller, chatHistory));
+streamDeck.actions.registerAction(
+  new RecentBotKey(runtime, cli, (tab) => chatHistory.revealed(tab)),
+);
 streamDeck.actions.registerAction(new ReviewKey(controller, runtime));
 streamDeck.actions.registerAction(new HfPanelKey(controller, runtime));
 // A new key theme or high contrast (Property Inspector, Appearance): every key on every device, right away.

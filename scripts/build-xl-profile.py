@@ -41,6 +41,7 @@ def main():
 
     recent = {f"{col},{row}": plugin_key("pane", {"autoAssign": "recent"})
               for row in range(3) for col in range(5, 8)}
+    recent.update({f"{col},0": plugin_key("recent-bot", {"slot": col}) for col in range(3)})
     recent["0,3"] = turn_page("next", "Controls")
     controls = {
         "0,0": plugin_key("needs-me"),
