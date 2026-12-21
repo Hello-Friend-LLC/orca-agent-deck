@@ -1,11 +1,14 @@
 """Resolve exact Orca identities against existing HF telemetry and read their owning store."""
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import time
+from uuid import uuid4
+import zlib
 
 from read_store import read_store
 
@@ -45,43 +48,64 @@ def remote_read(host, session_id, registry, query=None):
     if host not in registry.get("machines", {}):
         return {"state": "unknown-host"}
 
-    # Feed the collector over SSH stdin to stay within Windows' remote-command
-    # length limit without installing or writing a collector on the session host.
-    import hf_machine
-    from supervisor import remote_exec
-    import hfproc
+    from supervisor.remote_exec import run_on
 
-    host = hf_machine.launch_host(host, registry)
-    cfg = hf_machine.fleet_entry(host, registry)
-    transport = cfg.get("transport") or remote_exec.TRANSPORT_SSH22
-    if transport == "local":
-        transport = remote_exec.TRANSPORT_SSH22
-    key = remote_exec.fleet_ssh_key_path()
     source = Path(__file__).with_name("read_store.py").read_text(encoding="utf-8")
-    payload = json.dumps([source, json.dumps(query)]).encode("ascii")
-    loader = "import json,sys;s,q=json.load(sys.stdin);sys.argv.append(q);exec(s)"
-    args = ["python", "-B", "-c", loader, session_id]
+    raw = json.dumps([source, json.dumps(query, ensure_ascii=False)], ensure_ascii=False).encode("utf-8")
+    payload = base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
+    return send_collector(run_on, host, session_id, payload, registry)
+
+
+# SSH on Windows limits the encoded command line. Keep each invocation below it
+# and delete the unique scratch payload before executing the read-only collector.
+REMOTE_CHUNK_SIZE = 2100
+REMOTE_PATH = (
+    "import sys,tempfile;from pathlib import Path;"
+    "p=Path(tempfile.gettempdir())/('hf-workspace-'+sys.argv[1]+'.payload');"
+)
+REMOTE_COLLECT = (
+    REMOTE_PATH + "import base64,hashlib,json,zlib;"
+    "prefix=p.read_text(encoding='ascii') if sys.argv[1] else '';"
+    "p.unlink() if sys.argv[1] else None;"
+    "packed=(prefix+sys.argv[2]).encode('ascii')\n"
+    "if hashlib.sha256(packed).hexdigest()!=sys.argv[4]:raise ValueError('collector transfer mismatch')\n"
+    "source,query=json.loads(zlib.decompress(base64.b64decode(packed)));"
+    "sys.argv=[sys.argv[0],sys.argv[3],query];exec(source)"
+)
+REMOTE_STAGE = REMOTE_PATH + "f=p.open(sys.argv[3],encoding='ascii');f.write(sys.argv[2]);f.close()"
+REMOTE_CLEAN = REMOTE_PATH + "p.unlink(missing_ok=True)"
+
+
+def send_collector(run_on, host, session_id, payload, registry):
+    chunks = [payload[i:i + REMOTE_CHUNK_SIZE] for i in range(0, len(payload), REMOTE_CHUNK_SIZE)]
+    token = uuid4().hex if len(chunks) > 1 else ""
     deadline = time.monotonic() + 7
 
-    def run(current):
-        windows = current == remote_exec.TRANSPORT_SSH22 and not remote_exec.is_linux_host(cfg)
-        command = remote_exec.build_ssh22_remote_command(args) if windows else remote_exec.build_wsl_remote_command(args)
-        return hfproc.run(
-            remote_exec.build_ssh_argv(cfg, key, command, transport=current),
-            input=payload, capture_output=True, timeout=max(0.1, deadline - time.monotonic()),
+    def run(code, args, timeout=None):
+        remaining = deadline - time.monotonic() if timeout is None else timeout
+        if remaining <= 0:
+            return (124, "", "", "")
+        return run_on(
+            host, ["python", "-B", "-c", code, *args], remaining,
+            registry=registry, mutating=bool(token),
         )
 
+    staged = False
     try:
-        result = run(transport)
-        if (transport == remote_exec.TRANSPORT_SSH22 and not remote_exec.is_linux_host(cfg)
-                and cfg.get("ssh_port") and time.monotonic() < deadline
-                and remote_exec.is_connect_failure(result.returncode, result.stderr.decode("utf-8", "replace"))):
-            result = run(remote_exec.TRANSPORT_WSL)
-        if result.returncode == 0:
-            return json.loads(result.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        pass
-    return {"state": "remote-unavailable"}
+        for index, chunk in enumerate(chunks[:-1]):
+            staged = True
+            code, _, _, _ = run(REMOTE_STAGE, [token, chunk, "a" if index else "x"])
+            if code:
+                return {"state": "remote-unavailable"}
+        digest = hashlib.sha256(payload.encode("ascii")).hexdigest()
+        code, out, _, _ = run(REMOTE_COLLECT, [token, chunks[-1], session_id, digest])
+        if code:
+            return {"state": "remote-unavailable"}
+        staged = False
+        return json.loads(out)
+    finally:
+        if staged:
+            run(REMOTE_CLEAN, [token], timeout=1.5)
 
 
 def identifier(data, key):

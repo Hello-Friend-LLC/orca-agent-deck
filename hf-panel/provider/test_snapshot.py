@@ -1,14 +1,18 @@
 from contextlib import closing
+import base64
 import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 
 from read_store import read_store
-from snapshot import lookup, remote_read
+from snapshot import REMOTE_COLLECT, lookup, remote_read, send_collector
 
 
 class ProviderTests(unittest.TestCase):
@@ -134,6 +138,33 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(lookup("chat", "", "", "", query), ["session-1", "known"])
         registry = {"machines": {"known": {}}}
         self.assertEqual(remote_read("unknown", "session-1", registry), {"state": "unknown-host"})
+
+    def test_ssh_payload_chunks_reassemble_and_leave_no_scratch_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, "TMP": folder, "TEMP": folder, "TMPDIR": folder}
+            source = "import json,sys;print(json.dumps({'session':sys.argv[1],'size':len(sys.argv[2])}))"
+            payload = base64.b64encode(zlib.compress(json.dumps([source, "x" * 4200]).encode(), 0)).decode()
+            calls = []
+
+            def run_local(host, args, timeout, *, registry, mutating):
+                calls.append(args[3])
+                out = subprocess.run([sys.executable, *args[1:]], env=env, capture_output=True,
+                                     text=True, timeout=timeout)
+                return out.returncode, out.stdout, out.stderr, "test"
+
+            self.assertEqual(send_collector(run_local, "host", "s1", payload, {}),
+                             {"session": "s1", "size": 4200})
+            self.assertGreater(len(calls), 1)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+            def fail_collect(host, args, timeout, *, registry, mutating):
+                if args[3] == REMOTE_COLLECT:
+                    return 1, "", "failed", "test"
+                return run_local(host, args, timeout, registry=registry, mutating=mutating)
+
+            self.assertEqual(send_collector(fail_collect, "host", "s1", payload, {}),
+                             {"state": "remote-unavailable"})
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
 
 if __name__ == "__main__":
