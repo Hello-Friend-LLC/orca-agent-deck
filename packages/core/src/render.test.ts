@@ -275,9 +275,13 @@ it('renders compact agent-coloured keys with readable traffic-light states', () 
   const paused = renderRecentKey({ ...m, agent: 'claude', state: 'idle' });
   expect(paused).toContain('#6c382e');
   expect(paused).toContain('#ffd86d');
-  expect(working).toContain('r="11" fill="#63ef91"');
-  expect(renderRecentKey({ ...m, state: 'completed' })).toContain('r="11" fill="#ffd86d"');
-  expect(renderRecentKey({ ...m, state: 'needs_input' })).toContain('r="11" fill="#ff7e82"');
+  expect(working).toContain('y="105" width="36" height="39" fill="#63ef91"');
+  expect(renderRecentKey({ ...m, state: 'completed' })).toContain(
+    'y="105" width="36" height="39" fill="#ffd86d"',
+  );
+  expect(renderRecentKey({ ...m, state: 'needs_input' })).toContain(
+    'y="105" width="36" height="39" fill="#ff7e82"',
+  );
   expect(paused).toContain('Paused');
   expect(renderRecentKey({ ...m, state: 'awaiting_reply' })).toContain('#ff7e82');
   expect(renderRecentKey({ ...m, state: 'awaiting_reply' })).toContain('Waiting');

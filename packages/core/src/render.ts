@@ -258,11 +258,11 @@ export function renderRecentKey(m: KeyModel): string {
     start,
     `<rect width="144" height="144" fill="${background}"/>`,
     '<rect y="105" width="144" height="39" fill="#111821"/>',
+    '<rect y="105" width="36" height="39" fill="' + indicator + '"/>',
     `<g fill="#fff"><text x="12" y="29" font-size="15" font-weight="700">${esc(ellipsis(kind.toUpperCase(), 10))}</text>`,
     ...body,
-    `<text x="43" y="132" font-size="18" font-weight="700">${caption}</text></g>`,
+    `<text x="48" y="132" font-size="18" font-weight="700">${caption}</text></g>`,
     agentMark(kind, '#ffffff'),
-    `<circle cx="23" cy="125" r="11" fill="${indicator}"/>`,
     m.focused
       ? '<rect x="2" y="2" width="140" height="140" fill="none" stroke="#fff" stroke-width="4"/>'
       : '',
